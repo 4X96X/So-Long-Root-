@@ -88,9 +88,11 @@ seed() {
     '5 1 0:9 / /data/local/tmp/mnt rw' \
     '4 1 254:1 /data/com.user.game/tiramisu_profiles/a/shared_prefs /data/user/0/com.user.game/shared_prefs rw' > "$R/proc/self/mountinfo"
 }
-run() {
-  out=$(PATH="$W/bin:$TOOLS$PATH" "$SH" "$SCRIPT" "$@" 2>&1); rc=$?
+complaints() {
   if echo "$out" | grep -qE "^(/.*: )?(grep|sed|find|tr|cut|sort|sh|mksh)(\[|: )|bad regex|not found|syntax error"; then echo "  FAIL a command didn't work: $(echo "$out" | grep -E "bad regex|: " | grep -vE "^[!?]|^Left|^Deleted" | sort | uniq -c | head -n 5)"; fail=1; fi
+}
+run() {
+  out=$(PATH="$W/bin:$TOOLS$PATH" "$SH" "$SCRIPT" "$@" 2>&1); rc=$?; complaints
 }
 
 echo "== rooted headset"; seed; run; echo "$out" | sed 's/^/     /'
@@ -222,12 +224,12 @@ check "lists nothing twice"              '[ -z "$(echo "$listed" | sort | uniq -
 run; left=$(echo "$listed" | cut -f 2 | grep "^/" | grep -v "adb_keys$\\|^/product\\|^/system_ext\\|shared_prefs$" | while read -r p; do [ -e "$R$p" ] && echo "$p"; done)
 check "Remove root then takes all of it" '[ $rc = 0 ] && [ "$(echo "$listed" | grep -c "	/")" -gt 40 ] && [ -z "$left" ]'
 
-echo "== what's running, and what's hiding deeper"; seed; export PROCS="magiskd zygiskd64 com.sukisu.nova" KERNEL=5.10.1-SukiSU
+echo "== what's running, and what's hiding deeper"; seed; export PROCS="[sukisu-daemon] magiskd zygiskd64 com.sukisu.nova" KERNEL=5.10.1-SukiSU
 mkdir -p "$R/system/bin" "$R/system/app/SuperSU" "$R/sys/module/kernelsu" "$R/data/media/0/a/b/c/d" "$R/data/media/0/Android/data/com.user.game/files"
 touch "$R/system/bin/su" "$R/system/bin/sum" "$R/data/media/0/a/b/c/d/Magisk-v29.apk" "$R/data/media/0/a/b/c/d/magisk boot backup.7z" "$R/data/media/0/Android/data/com.user.game/files/magisk.zip"
 echo stopped > "$W/prop/init.svc.zygisk_x"; echo Tiramisu > "$W/prop/ro.build.version.known_codenames"
 run check; deep=$(echo "$out" | grep -E "^(Running right now|In the kernel|On the system|Set since startup)" | sed "s/.*$(printf '\t')//" | tr "\n" " ")
-check "lists all of it, nothing extra"   '[ "$deep" = "magiskd zygiskd64 /sys/module/kernelsu 5.10.1-SukiSU init.svc.zygisk_x /system/bin/su /system/app/SuperSU " ]'
+check "lists all of it, nothing extra"   '[ "$deep" = "[sukisu-daemon] magiskd zygiskd64 /sys/module/kernelsu 5.10.1-SukiSU init.svc.zygisk_x /system/bin/su /system/app/SuperSU " ]'
 run
 check "last look doesn't mind what a restart clears" '[ $rc = 0 ] && echo "$out" | grep -q "^Checked everything again. Nothing left.$"'
 check "download gone from a deep folder, backup and game files kept" '[ "$(ls "$R/data/media/0/a/b/c/d")" = "magisk boot backup.7z" ] && [ -e "$R/data/media/0/Android/data/com.user.game/files/magisk.zip" ] && echo "$out" | grep -q "^? Left alone.*magisk boot backup.7z"'
@@ -296,8 +298,8 @@ echo "== through wireless pairing, the way Wireless.java hands it over"
 wireless() { out=$(PATH="$W/bin:$TOOLS$PATH" "$SH" -c "slr() (
 $(cat "$SCRIPT")
 )
-slr wireless $* </dev/null 2>&1"); rc=$?; }
-noroot; wireless enable-com.user.game
+slr wireless $* </dev/null 2>&1"); rc=$?; complaints; }
+noroot; export PROCS="[sukisu-daemon]"; wireless enable-com.user.game; unset PROCS
 check "same as adb shell"                '[ $rc = 0 ] && [ ! -e "$T/su" ] && [ "$(cat "$W/pkgs")" = com.user.game ] && [ ! -e "$SDCARD/Download/Magisk v28 (1).apk" ] && grep -q "^svc power reboot" "$W/log"'
 check "never switches off what it runs through" '! grep -q "adb_wifi_enabled" "$W/log"'
 check "checks itself again"              'echo "$out" | grep -q "^Checked everything again. Nothing left.$"'

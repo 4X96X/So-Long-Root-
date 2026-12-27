@@ -79,7 +79,7 @@ kind() {
 installed() { pm path "$1" >/dev/null 2>&1; }
 # -u also lists apps that are gone but whose data Android kept, or that only another user has.
 packages() { pm list packages -u; pm list packages; }
-known() { echo "$ALL" | grep -qx "package:$1"; }
+known() { echo "$ALL" | grep -qxF "package:$1"; }
 name_of() {
   case $1 in
     t1ramisu.app|tir.am.isu|com.justbytee.tiramisu) echo Tiramisu ;;
@@ -215,7 +215,7 @@ games_back_on() {
     U=$(am get-current-user 2>/dev/null); U=${U:-0}
     for g in $GAMES; do
       pm enable --user "$U" "$g" >/dev/null 2>&1
-      if pm list packages -d --user "$U" | grep -qx "package:$g"; then stuck "Couldn't switch $g back on"; else echo "Switched $g back on"; fi
+      if pm list packages -d --user "$U" | grep -qxF "package:$g"; then stuck "Couldn't switch $g back on"; else echo "Switched $g back on"; fi
     done
   fi
 }
@@ -364,13 +364,13 @@ else
   NM=0; [ $CHECK = 0 ] && applied no_meta && NM=1
   N=0; OFF=$(pm list packages -d)
   for p in $NOMETA; do
-    echo "$OFF" | grep -qx "package:$p" || continue
+    echo "$OFF" | grep -qxF "package:$p" || continue
     # Meta ships some of them switched off.
     dumpsys package "$p" | grep "User 0:" | grep -q "enabled=0 " && continue
     found "Meta app that's off" "$p" && continue
     NM=1
     turn_on "$p"
-    pm list packages -d | grep -qx "package:$p" || N=$((N + 1))
+    pm list packages -d | grep -qxF "package:$p" || N=$((N + 1))
   done
   [ $N = 0 ] || echo "$N Meta apps back on"
   for k in ota_update_server_url ota_download_url; do

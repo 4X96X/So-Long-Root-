@@ -10,11 +10,11 @@
 <p align="center">
   <a href="https://discord.gg/uwTDR8HmV3"><img src="images/button-discord.png" alt="Join our Discord" height="56"></a>
   &nbsp;
-  <a href="SoLongRoot-1.17.apk?raw=true"><img src="images/button-apk.png" alt="Get the APK" height="56"></a>
+  <a href="SoLongRoot-1.18.apk?raw=true"><img src="images/button-apk.png" alt="Get the APK" height="56"></a>
 </p>
 
 <p align="center">
-  Version 1.17 &nbsp;·&nbsp; Android 10 or newer &nbsp;·&nbsp; under 150 KB &nbsp;·&nbsp; no ads, no accounts, nothing gets sent anywhere
+  Version 1.18 &nbsp;·&nbsp; Android 10 or newer &nbsp;·&nbsp; under 150 KB &nbsp;·&nbsp; no ads, no accounts, nothing gets sent anywhere
 </p>
 
 <p align="center">
@@ -65,7 +65,7 @@ Most Quest root switches off when you restart. Everything it put on your headset
 
 ## How to use it
 
-To install it, [download the APK](SoLongRoot-1.17.apk?raw=true), then drag it into SideQuest or run `adb install -r SoLongRoot-1.17.apk`. Then follow the carrot:
+To install it, [download the APK](SoLongRoot-1.18.apk?raw=true), then drag it into SideQuest or run `adb install -r SoLongRoot-1.18.apk`. Then follow the carrot:
 
 <table>
   <tr>
