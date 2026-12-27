@@ -10,8 +10,8 @@ android {
         applicationId = "com.solongroot.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 15
-        versionName = "1.14"
+        versionCode = 18
+        versionName = "1.17"
     }
     buildTypes {
         release { signingConfig = signingConfigs.getByName("debug") }

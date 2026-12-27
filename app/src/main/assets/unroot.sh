@@ -1,19 +1,26 @@
 #!/system/bin/sh
 # Takes root off a Quest, whichever tool put it there, along with what it left behind. Then restarts the headset.
-# Needs root to do all of it. From a plain `adb shell` it does what it can.
+# Needs root to do all of it. From a plain `adb shell`, or through wireless pairing in the app, it does what it can.
 # Arguments: check to list what it would remove and change nothing,
 # skip-updates skip-tweaks skip-pairings skip-installers skip-profiles skip-temp skip-restart,
 # enable-<package> for each game to switch back on, plus the package names of any renamed root apps.
+# It checks first, removes, then checks again and goes again if anything turns up, three times at most.
+# The app puts wireless first when it runs this through wireless debugging. There's no script file then, it's a function called slr.
 # Exit: 0 done, 1 something is stuck (root still works, so try again), 3 nothing to remove.
 
 P=${SLR_PREFIX:-}   # only set by test/test_unroot.sh
 T=$P/data/local/tmp
-M=$P/data/media/0
 ADB=$P/data/misc/adb
 
 ROOT=0; [ "$(id -u)" = 0 ] && ROOT=1
+WIRELESS=0; [ "$1" = wireless ] && { WIRELESS=1; shift; }
+# Which go this is. Only set when it runs itself.
+PASS=${SLR_PASS:-1}
+# The same files either way, but without root there's only this way in, and only for the main user.
+if [ $ROOT = 1 ]; then M=$P/data/media/0; SD=$P/data/media; NAMED=$P/data
+else M=$P/storage/emulated/0; SD=$M; NAMED=$M/Android; fi
 # An app's su gets its own copy of the mounts, so work from init's view instead.
-if [ $ROOT = 1 ] && [ -z "$SLR_NS" ] && nsenter -t 1 -m true 2>/dev/null; then
+if [ $ROOT = 1 ] && [ $WIRELESS = 0 ] && [ -z "$SLR_NS" ] && nsenter -t 1 -m true 2>/dev/null; then
   export SLR_NS=1
   exec nsenter -t 1 -m sh "$0" "$@"
 fi
@@ -32,7 +39,8 @@ com.yellowes.su me.phh.superuser com.kingroot.kinguser com.kingo.root com.kingou
 ROOTERS="com.lumi.singularity com.lumince.singularity com.veygax.eventhorizon com.rootbeergroup.rootbeer com.jamman.horizonx com.raspsu.app
 com.blobraccoon.universallib.launcher app.metasu.demo com.pxas.menu dev.vrfrida com.smedialink.oneclickroot com.zhiqupk.root.global com.alephzain.framaroot
 org.lsposed.manager org.matrix.vector.manager de.robv.android.xposed.installer org.meowcat.edxposed.manager com.solohsu.android.edxp.manager
-com.tsng.hidemyapplist com.formyhm.hideroot com.devadvance.rootcloak com.devadvance.rootcloakplus com.saurik.substrate com.zachspong.temprootremovejb"
+com.tsng.hidemyapplist org.frknkrc44.hma_oss com.formyhm.hideroot com.formyhm.hiderootPremium com.amphoras.hidemyroot com.amphoras.hidemyrootadfree
+com.devadvance.rootcloak com.devadvance.rootcloakplus com.saurik.substrate com.zachspong.temprootremovejb com.fox2code.mmm com.dergoogler.mmrl io.github.a13e300.ksuwebui"
 MANAGERS="$SU_APPS $ROOTERS"
 # Tiramisu's startup sound, new and old. Only there while it's mounted, so it can't be uninstalled, but it can leave folders.
 SOUND="tir.am.soundoverlay com.singularity.controlleroverlay"
@@ -61,8 +69,8 @@ kind() {
   case $1 in
     "$T"/*) echo "Temp folder" ;;
     "$P"/data/adb/*) echo "Root folder" ;;
-    "$P"/data/media/*) echo "Downloads" ;;
-    "$P"/data/tombstones/*|"$P"/data/anr/*|"$P"/data/system/dropbox/*) echo "Crash log" ;;
+    "$P"/data/media/*|"$P"/storage/emulated/*) echo "Downloads" ;;
+    "$P"/data/tombstones/*|"$P"/data/vendor/tombstones/*|"$P"/data/misc/logd/*|"$P"/cache/recovery/*|"$P"/data/anr/*|"$P"/data/system/dropbox/*) echo "Crash log" ;;
     */tiramisu_profiles|*/tiramisu_alts) echo "Spoofer profiles" ;;
     */gilla-menu) echo "Mod menu files" ;;
     *) echo "Leftover" ;;
@@ -99,6 +107,13 @@ off_parts() {
 turn_on() {
   for c in "$@"; do pm default-state --user 0 "$c" >/dev/null 2>&1 || pm enable --user 0 "$c" >/dev/null 2>&1; done
 }
+# One part of an app. Android only lets root do that.
+back_on() {
+  turn_on "$1"
+  [ -z "$(off_parts "$1")" ] && return 0
+  echo "? Couldn't switch ${1##*.} back on$([ $ROOT = 1 ] || echo ", that takes root")"
+  return 1
+}
 applied() {
   for a in $TIRAMISU; do
     grep -q "name=\"_applied_$1\" value=\"true\"" "$P/data/data/$a/shared_prefs/tiramisu_tweaks.xml" 2>/dev/null && return 0
@@ -110,11 +125,16 @@ SEEN=//
 wipe() {
   for f in "$@"; do
     [ -e "$f" ] || [ -L "$f" ] || continue
-    case "
+    # Once a folder is listed, everything in it is too.
+    d=$f
+    while [ -n "$d" ]; do
+      case "
 $SEEN
 " in *"
-$f/
-"*) continue ;; esac
+$d/
+"*) continue 2 ;; esac
+      d=${d%/*}
+    done
     if found "$(kind "$f")" "${f#"$P"}"; then SEEN="$SEEN
 $f/"; continue; fi
     rm -rf "$f" 2>/dev/null
@@ -139,9 +159,12 @@ su_files() {
     for n in su magisk busybox; do echo "$d/$n"; done
   done
 }
-# Mounts that show a file or folder we're about to delete.
+# Mounts that show a file or folder we're about to delete, and anything else from /data that's put over the system.
 our_mounts() {
-  while read -r _ _ _ src mnt _; do
+  DATA=none
+  while read -r _ _ dev src mnt _; do
+    [ "$src $mnt" = "/ /data" ] && DATA=$dev
+    case "$dev $mnt" in "$DATA /system"/*|"$DATA /vendor"/*|"$DATA /product"/*|"$DATA /system_ext"/*|"$DATA /odm"/*) echo "$mnt"; continue ;; esac
     case "$src $mnt" in /adb/*|/local/tmp/*|*" /data/adb/"*|*" /data/local/tmp"|*" /data/local/tmp/"*|*/tiramisu_profiles/*|*/tiramisu_alts/*) echo "$mnt" ;; esac
   done < "$P/proc/self/mountinfo"
 }
@@ -151,6 +174,74 @@ empty_adb() {
   [ $STUCK = 0 ] && wipe "$P/data/adb/ksud"
 }
 empty_temp() { skip temp || wipe_list "$(find "$T" -mindepth 1 -maxdepth 1 2>/dev/null)"; }
+# Every file with one of these names, in any folder of yours. Not in Android/, those folders belong to the apps.
+downloads() {
+  find "$SD" \( -path "$SD/Android" -o -path "$SD/[0-9]/Android" -o -path "$SD/[0-9][0-9]/Android" \) -prune -o -type f \( "$@" \) -print 2>/dev/null
+}
+# Anything with a root tool in its name.
+named() {
+  find "$@" \( -path "$P/data/app" -o -path "$T" -o -name tiramisu_profiles -o -name tiramisu_alts -o -name 'magisk_backup_*' \) -prune -o \
+    \( -iname '*tiramisu*' -o -iname '*t1rami*' -o -iname '*tir.am.*' -o -iname '*sukisu*' -o -iname '*kernelsu*' \
+       -o -iname '*magisk*' -o -iname '*zygisk*' -o -iname '*susfs*' -o -iname '*lsposed*' \
+       -o -iname '*supersu' -o -iname '*supersu[!a-z]*' -o -iname '*frida*' -o -iname '*veygax*' -o -name su -o -name busybox \) \
+    -print 2>/dev/null
+}
+# Root apps and modules in Downloads.
+root_downloads() {
+  if skip installers; then
+    echo "Skipped root downloads"
+  else
+    set --
+    for n in '*tiramisu*' '*t1ramisu*' '*sukisu*' '*kernelsu*' '*magisk*' '*zygisk*' '*susfs*' '*lsposed*' '*shamiko*' '*_action_log_*' 'apatch*' \
+             singularity 'singularity[-_]*' 'eventhorizon[-_]*' 'rootbeer[-_]*' 'horizonx[-_]*' 'metasu[-_]*' 'raspsu*'; do
+      # No .img: that could be someone's only backup.
+      for x in apk apks apkm xapk zip tar.gz ko log; do set -- "$@" -o -iname "$n.$x"; done
+    done
+    # Except the ones root made: those are the rooted copy, not the backup.
+    for n in 'magisk_patched*' 'kernelsu_patched*' 'kernelsu_next_patched*' 'apatch_patched*' 'SukiSU*_KPM_boot_*' 'SukiSU*_LKM_*'; do set -- "$@" -o -iname "$n.img"; done
+    # SukiSU's backups of who had root and what to hide, and its kernel add-ons.
+    set -- "$@" -o -iname 'ksu_allowlist_backup*.bin' -o -iname '*.susfs_backup' -o -iname '*.kpm'
+    shift
+    wipe_list "$(downloads "$@")"
+    # The ones with some other name, going by what's inside. Every module has a module.prop, and root apps can't do without these files.
+    wipe_list "$(downloads -iname '*.zip' -o -iname '*.apk' | while read -r f; do
+      unzip -l "$f" 2>/dev/null | grep -qE ' (module\.prop|lib/arm64-v8a/lib(ksud|kernelsu|apd|magiskboot|magiskinit)\.so)$' && echo "$f"
+    done)"
+  fi
+}
+games_back_on() {
+  # Games switched off in the app. Has to happen before root goes, in case only root can undo it.
+  if [ $STUCK = 0 ] && [ $CHECK = 0 ] && [ -n "$GAMES" ]; then
+    U=$(am get-current-user 2>/dev/null); U=${U:-0}
+    for g in $GAMES; do
+      pm enable --user "$U" "$g" >/dev/null 2>&1
+      if pm list packages -d --user "$U" | grep -qx "package:$g"; then stuck "Couldn't switch $g back on"; else echo "Switched $g back on"; fi
+    done
+  fi
+}
+# A pattern that matches any of our apps that aren't installed any more. In check mode, all of them.
+gone() {
+  for p in $TIRAMISU $MANAGERS $SOUND; do if [ $CHECK = 1 ] || ! installed "$p"; then echo "$p"; fi; done | sed 's/\./\\./g' | tr '\n' '|' | sed 's/|$//'
+}
+# Anything named after one of them, all the way down. Android names some of it package.xml, package_-_screen.xml or data@app@package-code.
+named_after_apps() {
+  G=$(gone); [ -n "$G" ] || return
+  wipe_list "$(find "$NAMED" -print 2>/dev/null | grep -E "/([^/]*@)?($G)(\.xml|[-_][^/]*)?$")"
+}
+# Settings that list one of them, like who may read your notifications. Those have a : between the apps.
+clean_settings() {
+  G=$(gone)
+  for s in global secure system; do
+    settings list $s 2>/dev/null | grep -iE "$NAMES|$G" | while IFS= read -r l; do
+      k=${l%%=*}; v=${l#*=}
+      if ! echo "$v" | tr ':' '\n' | grep -qE "^($G)(/|$)"; then echo "? Left alone, a setting with a root app in it: $l"; continue; fi
+      found "Setting with a root app in it" "$k" && continue
+      v=$(echo "$v" | tr ':' '\n' | grep -vE "^($G)(/|$)" | tr '\n' ':' | sed 's/:$//')
+      if [ -n "$v" ]; then settings put $s "$k" "$v"; else settings delete $s "$k"; fi </dev/null >/dev/null 2>&1
+      echo "Took a root app out of $k"
+    done
+  done
+}
 # Everything that was ever given root. It may have left something we've never heard of.
 had_root() {
   for u in $(magisk --sqlite 'SELECT uid FROM policies WHERE policy=2' 2>/dev/null | sed -n 's/^uid=//p'); do
@@ -159,32 +250,56 @@ had_root() {
   # KernelSU and SukiSU, then APatch. The first one isn't text, so keep whatever looks like a package name.
   cat "$P/data/adb/ksu/.allowlist" "$P/data/adb/ap/package_config" 2>/dev/null | tr -c 'A-Za-z0-9._' '\n' | grep -E '^[A-Za-z][A-Za-z0-9_]*([.][A-Za-z0-9_]+)+$'
 }
-# One more look at everything while there's still root to look with.
-look_again() {
+# These can't be deleted, but they're gone after the restart.
+LIVE="Root is on|Running right now|In the kernel|Set since startup|On the system"
+live() {
+  # The shell running this has the whole script on its command line, so go by the short names.
+  # shellcheck disable=SC2009
+  for n in $(ps -A -o NAME 2>/dev/null | grep -iE "$NAMES|frida|supersu|daemonsu|^(ksud|apd|lspd)$" | sort -u); do
+    known "$n" || found "Running right now" "$n"
+  done
+  for f in "$P"/sys/module/kernelsu "$P"/sys/module/sukisu "$P"/sys/module/ksu "$P"/sys/kernel/ksu "$P"/sys/module/susfs; do [ -e "$f" ] && found "In the kernel" "${f#"$P"}"; done
+  uname -r | grep -iE 'kernelsu|sukisu|susfs|apatch|[-_.]ksu' | while read -r k; do found "In the kernel" "$k"; done
+  # Tiramisu is also what Google called Android 13. The ones that survive a restart are handled with the other settings.
+  getprop | sed -n 's/^\[\([^]]*\)\]: \[..*\]$/\1/p' | grep -iE "$NAMES|frida|supersu" | grep -vE '^persist\.|known_codenames|codename' | while read -r k; do found "Set since startup" "$k"; done
+  service list 2>/dev/null | grep -iE "$NAMES|frida" | while read -r _ k _; do found "Running right now" "the service $k"; done
+  grep -aoiE "@[^ ]*($NAMES|lspd|frida)[^ ]*" "$P/proc/net/unix" 2>/dev/null | sort -u | while read -r k; do found "Running right now" "$k"; done
+  grep -oiE '^(kernelsu|sukisu|ksu|susfs|kpatch)[^ ]*' "$P/proc/modules" 2>/dev/null | while read -r k; do found "In the kernel" "$k"; done
+  while read -r _ _ _ _ mnt rest; do
+    case "$mnt $rest" in /system/*" - tmpfs "*|/system/*" - overlay "*|/vendor/*" - tmpfs "*|/vendor/*" - overlay "*|/product/*" - tmpfs "*|/product/*" - overlay "*|/system_ext/*" - tmpfs "*|/system_ext/*" - overlay "*)
+      echo "? Something's mounted over part of the system. Root modules do that: $mnt" ;; esac
+  done < "$P/proc/self/mountinfo"
+  find "$P/system/bin" "$P/system/xbin" "$P/system/sbin" "$P/system/app" "$P/system/priv-app" "$P/system_ext/bin" "$P/product/bin" "$P/vendor/bin" "$P/vendor/xbin" "$P/odm/bin" \
+       "$P/sbin" "$P/su" "$P/debug_ramdisk" -maxdepth 2 \( -name su -o -name busybox -o -name ksud -o -name supolicy -o -name resetprop -o -name daemonsu -o -iname 'magisk*' -o -iname '*zygisk*' \
+       -o -iname '*supersu*' -o -iname 'superuser*' -o -iname '*frida*' -o -iname '*susfs*' -o -iname '*kernelsu*' -o -iname '*sukisu*' \) 2>/dev/null | while read -r f; do found "On the system" "${f#"$P"}"; done
+}
+again() { if [ $WIRELESS = 1 ]; then slr wireless "$@"; else sh "$0" "$@"; fi; }
+TAB=$(printf '\t')
+# What a check finds now, without the things that only a restart clears.
+left() {
   # shellcheck disable=SC2086
-  LEFT=$(sh "$0" check $ARGS | grep "$(printf '\t')" | grep -v "^Root is on")
-  if [ -z "$LEFT" ]; then echo "Checked everything again. Nothing left."
-  else echo "$LEFT" | while read -r l; do echo "! Still there: $l"; done; fi
+  # shellcheck disable=SC2030
+  (export SLR_PASS="$PASS"; again check $ARGS) | grep "$TAB" | grep -vE "^($LIVE)$TAB"
 }
 
 # The app waits for this line to know that root said yes.
-echo "Starting"
+[ "$PASS" -gt 1 ] || echo "Starting"
 
-# --- Leave the headset alone if there's nothing to do -------------------------
-FOUND=$CHECK; ALL=$(packages)
-[ -n "$(skip temp || ls -A "$T" 2>/dev/null)" ] && FOUND=1
-for p in $TIRAMISU $MANAGERS; do known "$p" && FOUND=1; done
-for f in "$T"/.tiramisu* "$T"/.tms* $(su_files) "$T"/meta-horizonos.glb "$P"/data/adb/* "$P"/data/adb/.[!.]* \
-         "$P"/data/system_de/0/.nz "$P"/data/data/*/tiramisu_profiles "$P"/data/data/*/tiramisu_alts "$P"/data/data/*/files/gilla-menu; do
-  [ -e "$f" ] && FOUND=1
-done
-[ "$(settings get global ota_update_server_url)" = "http://127.0.0.1/" ] && FOUND=1
-# shellcheck disable=SC2086
-if [ $FOUND = 0 ]; then
-  skip updates || { [ "$(getprop persist.ovr.ota.enabled)" != false ] && [ "$(off_parts $UPDATES)" = "" ]; } || FOUND=1
-  skip tweaks || [ "$(off_parts $LOST)" = "" ] || FOUND=1
+# --- Check everything first, and leave the headset alone if there's nothing to do ---
+ALL=$(packages)
+# What this can't do anything about.
+CANT="On the system"
+[ $ROOT = 1 ] || CANT="$CANT|Remote lock or wipe is off|Part of Meta updates is off|Part of the home screen is off"
+LIVE="$LIVE|$CANT"
+if [ $CHECK = 0 ] && [ "$PASS" = 1 ]; then
+  # shellcheck disable=SC2030,SC2031,SC2086
+  N=$( (export SLR_PASS=1; again check $ARGS) | grep "$TAB" | grep -vcE "^($CANT)$TAB")
+  if [ "$N" = 0 ]; then
+    [ $ROOT = 1 ] || echo "Not rooted, so it couldn't look in /data/adb. Games can't either."
+    echo "No root here. Nothing changed."; exit 3
+  fi
+  echo "Found $N to remove"
 fi
-if [ $FOUND = 0 ]; then echo "No root here. Nothing changed."; exit 3; fi
 # Most Quest tools start Magisk after the headset has booted, so it's gone after a restart like the rest. With an unlocked
 # bootloader it can be in the startup files instead, and deleting files won't get rid of that.
 # Modules can fake this in getprop, but not in what the bootloader passed on.
@@ -193,9 +308,20 @@ UNLOCKED=0
   | grep -qE 'verifiedbootstate *= *"?orange' && UNLOCKED=1
 MAGISK=0; { [ -e "$P/debug_ramdisk/.magisk" ] || magisk --path >/dev/null 2>&1; } && MAGISK=1
 [ $MAGISK = 1 ] && found "Root is on" "Magisk. Restart before you open a game"
-# With a locked one, nobody could have started from an image that's been changed.
+# With a locked one, nobody could have started from an image that's been changed. But a root app's Install button can still
+# change it, and then the headset won't start again. So look inside too, once: it's a lot to read.
+CHANGED=
+# shellcheck disable=SC2031
+if [ $ROOT = 1 ] && [ -z "$SLR_PASS" ]; then
+  for f in "$P"/dev/block/by-name/boot* "$P"/dev/block/by-name/init_boot* "$P"/dev/block/by-name/vendor_boot*; do
+    [ -e "$f" ] || continue
+    if grep -qaF -e overlay.d/sbin/magisk "$f" 2>/dev/null; then CHANGED=Magisk
+    elif grep -qaF -e kernelsu.ko -e KernelSU "$f" 2>/dev/null; then CHANGED=KernelSU; fi
+  done
+fi
 INSIDE=; UNDO=
-if [ $UNLOCKED = 1 ]; then
+case $CHANGED in Magisk) MAGISK=1 ;; KernelSU) INSIDE="SukiSU or KernelSU"; UNDO="Settings, then Uninstall, then Uninstall permanently" ;; esac
+if [ $UNLOCKED = 1 ] || [ -n "$CHANGED" ]; then
   if [ $MAGISK = 1 ]; then INSIDE=Magisk; UNDO="Uninstall Magisk, then Complete uninstall"; fi
   [ -e "$P/data/adb/ap" ] && INSIDE=APatch && UNDO="Uninstall, then Uninstall all"
   # The headset's original startup files. This is the only copy, so it can't just be deleted with the rest.
@@ -208,10 +334,12 @@ if [ $ROOT = 1 ] && [ -n "$INSIDE" ]; then
   if ! found "$INSIDE is built into the startup" "Only its own uninstall can take it out"; then
     echo "! $INSIDE is built into the headset's startup, so only its own app can take it out. Nothing changed."
     echo "Open $INSIDE, tap $UNDO. Don't tap Install. That can break a Quest for good."
+    [ $UNLOCKED = 1 ] || echo "! Don't restart before that's done. This headset's bootloader is locked, so it might not start again."
     exit 1
   fi
 fi
 [ $ROOT = 1 ] || echo "Not rooted, so only some of this will work."
+[ $CHECK = 1 ] && live
 
 # --- Stop the root tools, or they put things back while we take them out ------
 HAD=$([ $ROOT = 1 ] && had_root | sort -u)
@@ -237,6 +365,8 @@ else
   N=0; OFF=$(pm list packages -d)
   for p in $NOMETA; do
     echo "$OFF" | grep -qx "package:$p" || continue
+    # Meta ships some of them switched off.
+    dumpsys package "$p" | grep "User 0:" | grep -q "enabled=0 " && continue
     found "Meta app that's off" "$p" && continue
     NM=1
     turn_on "$p"
@@ -251,7 +381,7 @@ else
   # shellcheck disable=SC2086
   for c in $(off_parts $UPDATES); do
     found "Part of Meta updates is off" "${c#*/}" && continue
-    NM=1; turn_on "$c"
+    if back_on "$c"; then NM=1; fi
   done
   # Quest Tweaks and EventHorizon. These two go back to what those apps themselves call normal.
   [ "$(getprop persist.ovr.ota.enabled)" = false ] && ! found "Meta updates blocked" "persist.ovr.ota.enabled" && { NM=1; setprop persist.ovr.ota.enabled ""; }
@@ -292,7 +422,7 @@ else
   # shellcheck disable=SC2086
   for c in $(off_parts $HOME_PARTS); do
     found "Part of the home screen is off" "${c#*/}" && continue
-    turn_on "$c"; echo "Switched ${c##*.} back on"
+    back_on "$c" && echo "Switched ${c##*.} back on"
   done
   if [ "$(settings get global settings_enable_monitor_phantom_procs)" = false ] && ! found "Background app limit is off" "settings_enable_monitor_phantom_procs"; then
     settings delete global settings_enable_monitor_phantom_procs >/dev/null; echo "Background app limit back on"
@@ -345,6 +475,10 @@ uninstall() {
     known "$p" || continue
     found "$(name_of "$p")" "$p" && continue
     pm uninstall "$p" >/dev/null 2>&1; ALL=$(packages)
+    if known "$p"; then
+      for u in $(pm list users 2>/dev/null | sed -n 's/.*{\([0-9]*\):.*/\1/p'); do pm uninstall --user "$u" "$p" >/dev/null 2>&1; done
+      ALL=$(packages)
+    fi
     if installed "$p"; then stuck "Couldn't uninstall $(name_of "$p") ($p)"
     elif known "$p"; then echo "? $(name_of "$p") is gone but still in Android's app list ($p)"
     else echo "Uninstalled $(name_of "$p") ($p)"; fi
@@ -420,28 +554,9 @@ if [ $ROOT = 1 ]; then
   # The old spoofer kept its profiles inside each game's own folder.
   if skip profiles; then echo "Skipped spoofer profiles"
   else wipe "$P"/data/data/*/tiramisu_profiles "$P"/data/data/*/tiramisu_alts; fi
-  if skip installers; then
-    echo "Skipped root downloads"
-  else
-    set --
-    for n in '*tiramisu*' '*t1ramisu*' '*sukisu*' '*kernelsu*' '*magisk*' '*zygisk*' '*susfs*' '*lsposed*' '*shamiko*' '*_action_log_*' 'apatch*' \
-             singularity 'singularity[-_]*' 'eventhorizon[-_]*' 'rootbeer[-_]*' 'horizonx[-_]*' 'metasu[-_]*' 'raspsu*'; do
-      # No .img: that could be someone's only backup.
-      for x in apk apks zip ko log tar.gz; do set -- "$@" -o -iname "$n.$x"; done
-    done
-    # Except the ones root made: those are the rooted copy, not the backup.
-    for n in 'magisk_patched*' 'kernelsu_patched*' 'kernelsu_next_patched*' 'apatch_patched*' 'SukiSU*_KPM_boot_*' 'SukiSU*_LKM_*'; do set -- "$@" -o -iname "$n.img"; done
-    # SukiSU's backups of who had root and what to hide, and its kernel add-ons.
-    set -- "$@" -o -iname 'ksu_allowlist_backup*.bin' -o -iname '*.susfs_backup' -o -iname '*.kpm'
-    shift
-    wipe_list "$(find "$P/data/media" -maxdepth 4 -type f \( "$@" \) 2>/dev/null)"
-    # The ones with some other name, going by what's inside. Every module has a module.prop, and root apps can't do without these files.
-    wipe_list "$(find "$P/data/media" -maxdepth 4 -type f \( -iname '*.zip' -o -iname '*.apk' \) 2>/dev/null | while read -r f; do
-      unzip -l "$f" 2>/dev/null | grep -qE ' (module\.prop|lib/arm64-v8a/lib(ksud|kernelsu|apd|magiskboot|magiskinit)\.so)$' && echo "$f"
-    done)"
-  fi
+  root_downloads
   # Crash reports that name any of it.
-  wipe_list "$(grep -rliE "$NAMES" "$P/data/tombstones" "$P/data/anr" "$P/data/system/dropbox" 2>/dev/null)"
+  wipe_list "$(grep -rliE "$NAMES" "$P/data/tombstones" "$P/data/vendor/tombstones" "$P/data/anr" "$P/data/misc/logd" "$P/data/system/dropbox" "$P/cache/recovery" 2>/dev/null)"
   for f in "$P"/data/system/dropbox/*.gz; do
     gzip -dc "$f" 2>/dev/null | grep -qiE "$NAMES" && wipe "$f"
   done
@@ -449,63 +564,84 @@ if [ $ROOT = 1 ]; then
   if [ $CHECK = 0 ]; then
     # Android may have cached details of Tiramisu's replacement SystemUX. It rebuilds this on startup.
     rm -rf "$P"/data/system/package_cache/*
-    settings put global adb_wifi_enabled 0
+    # That would cut us off if we're running through it. The app does it after.
+    [ $WIRELESS = 1 ] || settings put global adb_wifi_enabled 0
     # Tiramisu locked this file. It only holds wireless debugging approvals.
     chattr -i "$ADB/adb_temp_keys.xml" 2>/dev/null
     if skip pairings; then echo "Skipped paired PCs"; else wipe "$ADB/adb_temp_keys.xml"; fi
   fi
 
-  # Games switched off in the app. That takes root to undo, so it has to happen before root goes.
-  if [ $STUCK = 0 ] && [ $CHECK = 0 ] && [ -n "$GAMES" ]; then
-    U=$(am get-current-user 2>/dev/null); U=${U:-0}
-    for g in $GAMES; do
-      pm enable --user "$U" "$g" >/dev/null 2>&1
-      if pm list packages -d --user "$U" | grep -qx "package:$g"; then stuck "Couldn't switch $g back on"; else echo "Switched $g back on"; fi
-    done
-  fi
+  # Android's own folders. No game keeps anything here, so with a name like that it's from root.
+  # Not su or busybox by name alone: su is also a language.
+  wipe_list "$(for d in system system_ce system_de misc misc_ce misc_de vendor vendor_ce vendor_de local property cache dalvik-cache resource-cache unencrypted backup; do
+    [ "$P/data/$d" = "$P/data/local" ] || named "$P/data/$d" | grep -vE '/(su|busybox)$'; done; named "$P/data/local" "$P/cache")"
+  # A program that makes you root, whatever it's called. Android never has one on /data.
+  wipe_list "$(find "$P/data" "$P/cache" "$P/metadata" "$P/persist" "$P/mnt/vendor/persist" \( -path "$P/data/media" -o -path "$P/data/adb" \) -prune -o -type f -perm -4000 -user root -print 2>/dev/null)"
+  # Going by the label Magisk, KernelSU or LSPosed put on it.
+  for l in magisk_file magisk_log_file ksu_file su_file xposed_data xposed_file lsposed_file zygisk_file; do
+    wipe_list "$(find "$P/data" "$P/cache" "$P/metadata" -path "$P/data/adb" -prune -o -context "*:$l:*" -print 2>/dev/null)"
+  done
+  # Next to the temp folder, going by what's inside.
+  wipe_list "$(find "$P/data/local" -path "$T" -prune -o -type f -print 2>/dev/null | while read -r f; do grep -qaiE "$NAMES" "$f" 2>/dev/null && echo "$f"; done)"
+  # Programs in Android's folders that mention root under some other name. Could be anything, so they're only pointed out.
+  find "$P/data/misc" "$P/data/vendor" "$P/data/system" "$P/data/system_de" -type f -perm /111 -size -40000 2>/dev/null | head -n 500 | while read -r f; do
+    grep -qaiE "$NAMES" "$f" 2>/dev/null && echo "? Left alone, a program that mentions root: ${f#"$P"}"
+  done
+
+  games_back_on
   # shellcheck disable=SC2086
   [ $STUCK = 0 ] && uninstall $SU_APPS
 
-  # Anything named after an app that isn't installed any more.
-  set --
-  for p in $TIRAMISU $MANAGERS $SOUND; do if [ $CHECK = 1 ] || ! installed "$p"; then set -- "$@" -o -name "$p" -o -name "$p-*"; fi; done
-  if [ $# -gt 0 ]; then
-    shift
-    wipe_list "$(find "$P/data" -maxdepth 6 \( "$@" \) -prune -print 2>/dev/null)"
-  fi
+  named_after_apps
 
   [ $STUCK = 0 ] && empty_adb
-
-  # Every folder that can be written to, all the way down. These could belong to a game, so they're only pointed out.
-  find "$P/data" "$P/cache" "$P/metadata" "$P/persist" "$P/mnt/vendor/persist" \( -path "$P/data/app" -o -path "$T" -o -name tiramisu_profiles -o -name tiramisu_alts -o -name 'magisk_backup_*' \) -prune -o \
-    \( -iname '*tiramisu*' -o -iname '*t1rami*' -o -iname '*tir.am.*' -o -iname '*sukisu*' -o -iname '*kernelsu*' \
-       -o -iname '*magisk*' -o -iname '*zygisk*' -o -iname '*susfs*' -o -iname '*lsposed*' \
-       -o -iname '*supersu' -o -iname '*supersu[!a-z]*' -o -iname '*frida*' -o -iname '*veygax*' -o -name su -o -name busybox \) \
-    -print 2>/dev/null | sed 's|$|/|' | grep -vF "$SEEN" | sed 's|/$||' | head -n 40 | while read -r f; do echo "? Left alone, might be from a game: ${f#"$P"}"; done
 fi
-# shellcheck disable=SC2086
-[ $ROOT = 0 ] && [ $STUCK = 0 ] && uninstall $SU_APPS
+if [ $ROOT = 0 ]; then
+  root_downloads
+  games_back_on
+  # Nothing here runs on their root, so they can go even if something else is stuck.
+  # shellcheck disable=SC2086
+  uninstall $SU_APPS
+  named_after_apps
+fi
+# Every folder that can be written to, all the way down. These could belong to a game, so they're only pointed out.
+set -- "$P/data" "$P/cache" "$P/metadata" "$P/persist" "$P/mnt/vendor/persist"
+[ $ROOT = 1 ] || set -- "$SD" "$P/data/local"
+named "$@" | sed 's|$|/|' | grep -vF "$SEEN" | sed 's|/$||' | head -n 40 | while read -r f; do echo "? Left alone, might be from a game: ${f#"$P"}"; done
 for f in "$T"/* "$T"/.[!.]*; do
   [ -e "$f" ] && [ $STUCK = 0 ] && skip temp && echo "? Left alone, not from a root tool we know: ${f#"$P"}"
 done
-for s in global secure system; do
-  settings list $s | grep -iE "$NAMES" | while read -r l; do echo "? Left alone, a setting with a root app in it: $l"; done
-done
+clean_settings
 
 [ $CHECK = 1 ] && exit 0
 [ -e "$M/persist-backup.img" ] && echo "Kept persist-backup.img. Hang on to it, it's a copy of your headset's calibration."
+if [ $STUCK = 1 ] && [ $ROOT = 0 ]; then echo "Not finished. What's left needs root."; exit 1; fi
 if [ $STUCK = 1 ]; then echo "Not finished. You're still rooted, so run it again."; exit 1; fi
-if [ $ROOT = 0 ]; then
-  echo "Done, as far as it goes without root. Restart the headset."
-  echo "/data/adb couldn't be checked, but games can't see in there either."
-  exit 0
+
+# --- Check everything again, and go again for whatever turned up ---------------
+if [ $ROOT = 1 ]; then empty_adb; empty_temp; fi
+LEFT=$(left)
+if [ -z "$LEFT" ]; then
+  echo "Checked everything again. Nothing left."
+elif [ "$PASS" -lt 3 ]; then
+  echo "Checked everything again. $(echo "$LEFT" | grep -c .) more turned up, so going again."
+  # shellcheck disable=SC2031
+  export SLR_PASS=$((PASS + 1))
+  # shellcheck disable=SC2086
+  again $ARGS
+  exit $?
+else
+  echo "$LEFT" | while read -r l; do echo "! Still there: $l"; done
 fi
-if skip restart; then empty_adb; look_again; sync; echo "Done. Restart before you open a game, root isn't fully off until then."; exit 0; fi
+[ $ROOT = 1 ] || echo "/data/adb couldn't be checked without root, but games can't see in there either."
+if skip restart; then
+  if [ $ROOT = 1 ]; then empty_adb; echo "Done. Restart before you open a game, root isn't fully off until then."
+  else echo "Done, as far as it goes without root. Restart the headset."; fi
+  sync; exit 0
+fi
 echo "Done. Restarting in 8 seconds."
 sleep 8
-# Root is still running until the restart and can write its files again.
-empty_adb
-empty_temp
-look_again
+# Root is still running until the restart and can write its files again, so take those out at the last moment.
+if [ $ROOT = 1 ]; then empty_adb; empty_temp; wipe_list "$(su_files)"; wipe "$T"/.tiramisu* "$T"/.tms*; fi
 sync
 svc power reboot || reboot

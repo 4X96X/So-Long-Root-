@@ -12,6 +12,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.PermissionInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -20,6 +21,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.service.quicksettings.TileService;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -28,7 +32,9 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
+import android.widget.Button;
 import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -36,19 +42,26 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -57,6 +70,7 @@ import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
@@ -69,6 +83,7 @@ public class MainActivity extends Activity {
     private static final Interpolator EASE = new PathInterpolator(0.16f, 1, 0.3f, 1);
 
     private static final String STARTED = "Starting";
+    private static final String BESIDE = "Keep this next to Settings, so you can see both.";
 
     // Keep in step with TIRAMISU, SU_APPS and ROOTERS in unroot.sh.
     private static final String[][] APPS = {
@@ -121,13 +136,22 @@ public class MainActivity extends Activity {
         {"io.github.vvb2060.magisk.lite", "Magisk Lite"},
         {"com.tsng.hidemyapplist", "Hide My Applist"},
         {"com.formyhm.hideroot", "Hide Root"},
+        {"com.formyhm.hiderootPremium", "Hide Root Premium"},
+        {"com.amphoras.hidemyroot", "Hide My Root"},
+        {"com.amphoras.hidemyrootadfree", "Hide My Root"},
+        {"org.frknkrc44.hma_oss", "Hide My Applist (HMA-OSS)"},
+        {"com.fox2code.mmm", "Magisk module manager"},
+        {"com.dergoogler.mmrl", "Module manager (MMRL)"},
+        {"io.github.a13e300.ksuwebui", "KernelSU WebUI"},
         {"com.devadvance.rootcloak", "RootCloak"},
         {"com.devadvance.rootcloakplus", "RootCloak Plus"},
         {"com.saurik.substrate", "Cydia Substrate"},
         {"com.zachspong.temprootremovejb", "Temp Root Remover"},
     };
+    // Not root, but the checks games use have these on the same list.
+    private static final String COUNTED = "com\\.(chelpus\\.(lackypatch|luckypatcher)|dimonvideo\\.luckypatcher|forpda\\.lp|koushikdutta\\.rommanager.*|ramdroid\\.appquarantine.*|android\\.vending\\.billing\\.InAppBillingService\\..*)";
     // Root apps get renamed to hide, but they always ship one of these. The assets are for ones that carry a Magisk to install.
-    static final String ROOT_FILES = "(?i)lib/arm64-v8a/lib(ksud|kernelsu|apd|adbroot|magiskboot|magiskinit)\\.so"
+    static final String ROOT_FILES = "(?i)lib/[^/]+/lib(ksud|kernelsu|apd|adbroot|magiskboot|magiskinit)\\.so"
         + "|assets/(.*/)?([^/]*magisk[^/]*\\.(apk|sh|zip)|ksud[^/]*|kernelsu[^/]*\\.ko|librootbeer_su\\.so)";
     // Copies and forks of the above, going by package name. Not plain "tiramisu", that could be a cooking game.
     private static final String FORKS = ".*(t1rami|tir\\.am\\.|sukisu|kernelsu|ksunext|magisk|supersu\\b|\\.veygax\\.|rootbeergroup).*";
@@ -148,6 +172,21 @@ public class MainActivity extends Activity {
     };
 
     private static final String[] SU_FILES = {"su", "magisk", "busybox"};
+    // Only for Check. Games rarely look for these, so they're not worth searching every game for.
+    private static final String[] MORE_SU_FILES = {
+        "magisk32", "magisk64", "magiskpolicy", "magiskinit", "magiskboot", "magiskhide", "resetprop", "supolicy", "daemonsu", "su-backup", ".su", "ksud", "ksu", "ksu_susfs",
+        "susfs", "zygiskd", "zygisk", "apd", "kpatch", "lspd", "riru", "tiramisu", "sukisu", "frida-server", "frida", "Superuser.apk", "SuperSU.apk", "Magisk.apk",
+    };
+    private static final String[] ROOT_PATHS = {
+        "/system/app/Superuser.apk", "/system/app/Superuser", "/system/app/SuperSU", "/system/app/SuperSU.apk", "/system/priv-app/Superuser", "/system/priv-app/SuperSU",
+        "/system/etc/init.d/99SuperSUDaemon", "/system/addon.d/99-magisk.sh", "/system/addon.d/99-SuperSU.sh", "/system/bin/.ext", "/system/xbin/ku.sud",
+        "/system/usr/we-need-root", "/system/etc/.installed_su_daemon", "/system/framework/XposedBridge.jar", "/system/lib64/libriru.so", "/system/lib64/libriruloader.so",
+        "/system/lib64/libzygisk.so", "/system/lib64/libxposed_art.so", "/init.magisk.rc", "/init.supersu.rc", "/su", "/magisk", "/.magisk", "/sbin/.magisk", "/dev/.magisk",
+        "/dev/.magisk.unblock", "/dev/zygisk", "/dev/riru", "/debug_ramdisk/.magisk", "/debug_ramdisk/su", "/cache/.disable_magisk", "/cache/magisk.log", "/cache/.supersu",
+        "/data/magisk.img", "/data/su.img", "/data/Magisk.apk", "/data/.supersu", "/data/.magisk", "/data/unencrypted/magisk", "/data/encore", "/data/DNA", "/data/local/stryker",
+        "/data/local/luckys", "/data/local/MIO", "/data/local/frida-server", "/data/misc/riru", "/data/system/xlua", "/data/system/xedge", "/data/system/nyazygisk",
+        "/data/system/junge", "/metadata/ksu", "/metadata/magisk", "/sys/module/kernelsu", "/sys/kernel/ksu", "/proc/ksu", "/proc/sukisu",
+    };
 
     // Turning one off passes skip-<first word> to unroot.sh.
     private static final String[][] OPTIONS = {
@@ -206,11 +245,14 @@ public class MainActivity extends Activity {
 
     private final List<String> renamed = new ArrayList<>();
     private final List<String> unchecked = new ArrayList<>();
+    private int apps, files, settings;
+    private boolean throughAdb;
     private View side, remove, check, games, options, discord;
     private Carrot icon;
     private int picture;
     private boolean restarting;
     private Runnable back;
+    private Wireless wireless;
     private SharedPreferences prefs;
     private TextView headline, sub;
     private LinearLayout list;
@@ -324,6 +366,7 @@ public class MainActivity extends Activity {
     }
 
     private void clear() {
+        if (wireless != null) wireless.stopLooking();
         list.removeAllViews();
         back = null;
     }
@@ -353,9 +396,12 @@ public class MainActivity extends Activity {
         line(detail, 16, 0xFFB5B0AA);
     }
 
+    private void section(String name) {
+        line(name, 26, 0xFFFFFFFF).setPadding(0, (int) (16 * getResources().getDisplayMetrics().density), 0, 0);
+    }
+
     private void section(String name, List<String[]> found) {
-        int gap = (int) (16 * getResources().getDisplayMetrics().density);
-        line(name + " (" + found.size() + ")", 26, 0xFFFFFFFF).setPadding(0, gap, 0, 0);
+        section(name + " (" + found.size() + ")");
         String last = "";
         for (String[] f : found) {
             if (!f[0].equals(last)) title(f[0]);
@@ -686,32 +732,34 @@ public class MainActivity extends Activity {
         clear();
         say(GREY, "Checking…", "With root on, it goes through every folder. Can take a few minutes.", Carrot.LOOK);
         new Thread(() -> {
-            List<String[]> seen = find();
             List<String> unsure = new ArrayList<>();
+            List<String[]> seen = find(unsure);
             List<String[]> hidden = findWithRoot(seen, unsure);
             runOnUiThread(() -> show(seen, hidden, unsure));
         }).start();
     }
 
-    /** Everything Remove root would take that a normal app can't see. Null if there's no root to look with. */
+    /** Everything Remove root would take that a normal app can't see. Null if there's no root or wireless debugging to look with. */
     private List<String[]> findWithRoot(List<String[]> seen, List<String> unsure) {
-        List<String[]> hidden = new ArrayList<>();
-        boolean ran = false;
+        String arguments = "check " + arguments() + renamedApps();
+        List<String[]> hidden = null;
+        throughAdb = false;
         try {
-            Process p = script("check " + arguments() + renamedApps());
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                for (String l; (l = r.readLine()) != null; ) {
-                    ran |= l.equals(STARTED);
-                    String[] f = l.split("\t", 2);
-                    if (l.startsWith("?")) unsure.add(l);
-                    else if (f.length == 2 && !has(seen, f[1])) hidden.add(f);
-                }
-            }
-            if (p.waitFor() != 0 && ran) unchecked.add("Couldn't finish checking");
+            hidden = listed(script(arguments), seen, unsure);
         } catch (IOException | InterruptedException e) {
             // No su, or it refused us.
         }
-        if (!ran) return null;
+        if (hidden == null && wireless != null && wireless.ready()) {
+            try {
+                hidden = listed(wireless.script(new String(scriptText()), arguments), seen, unsure);
+                throughAdb = hidden != null;
+            } catch (IOException | InterruptedException e) {
+                // Someone switched wireless debugging off.
+            }
+        }
+        if (hidden == null) return null;
+        // The script knows more about these.
+        for (String[] f : hidden) unsure.removeIf(l -> l.endsWith(": " + f[1]));
         // SukiSU only shows this one to apps you've given root, so games don't see it. Magisk shows it to everyone.
         String[] magisk = null;
         for (String[] f : hidden) if (f[0].equals("Root is on")) magisk = f;
@@ -720,6 +768,25 @@ public class MainActivity extends Activity {
             seen.add(0, magisk);
         } else if (seen.removeIf(f -> f[1].equals("/system/bin/su"))) hidden.add(0, new String[] {"Root is on", "Restart before you open a game"});
         return hidden;
+    }
+
+    /** Null if the script never started. */
+    private List<String[]> listed(Process p, List<String[]> seen, List<String> unsure) throws IOException, InterruptedException {
+        List<String[]> hidden = new ArrayList<>();
+        boolean ran = false;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+            for (String l; (l = r.readLine()) != null; ) {
+                ran |= l.equals(STARTED);
+                String[] f = l.split("\t", 2);
+                if (l.startsWith("?")) {
+                    if (!unsure.contains(l)) unsure.add(l);
+                } else if (f.length == 2 && !has(seen, f[1])) {
+                    hidden.add(f);
+                }
+            }
+        }
+        if (p.waitFor() != 0 && ran) unchecked.add("Couldn't finish checking");
+        return ran ? hidden : null;
     }
 
     private static boolean has(List<String[]> found, String detail) {
@@ -737,20 +804,27 @@ public class MainActivity extends Activity {
         } else if (!unchecked.isEmpty()) {
             say(GREY, "Not sure", "Couldn't check everything.");
         } else {
-            say(GREEN, "Clean", hidden == null ? "Games can't see any root." : "Checked every folder.");
+            say(GREEN, "Clean", hidden == null ? "Games can't see any root." : throughAdb ? "Checked everything it can without root." : "Checked every folder.");
             if (!restarting) icon.done(Carrot.CARROT);
         }
         if (total == 0 && unchecked.isEmpty()) {
             note("Game still says you're rooted?", "Some games ask Meta, and Meta's answer can be up to a day old. Don't root again, and try tomorrow.");
         }
-        if (hidden == null && total > 0) {
+        if (hidden == null && Build.VERSION.SDK_INT >= 31) {
+            note(total > 0 ? "There's probably more" : "Want to be sure?", "Root's off, so this is only what games can see. Wireless pairing also gets it into the temp folder, Downloads, settings and everything that's running.");
+            button("Check deeper", () -> pairing("Pair and check", this::look, this::look));
+        } else if (hidden == null && total > 0) {
             note("There's probably more", "Root's off, so this is only what games can see. To see the rest: root again, turn on SoLongRoot in SukiSU > Superuser (Magisk asks by itself), press Check.");
+        } else if (throughAdb) {
+            note("Wireless debugging is still on", "So Remove root can use it. It goes off after that, or when you close SoLongRoot.");
         }
         if (!seen.isEmpty()) section("Games can see", seen);
         if (hidden != null && !hidden.isEmpty()) section("Hidden from games", hidden);
         if (!unsure.isEmpty()) title("Not sure about these");
         for (String l : unsure) log(l);
         for (String u : unchecked) note(u, "Press Check.");
+        note("What it looked at", String.format(Locale.US, "%,d apps, %,d files and %,d settings", apps, files, settings)
+            + (hidden == null ? "." : throughAdb ? ", then every folder ADB can open." : ", then every folder on the headset."));
         if (Settings.Global.getInt(getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
             || Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1) {
             note("Developer mode is on", "Not root, but some games don't like it.");
@@ -770,13 +844,7 @@ public class MainActivity extends Activity {
 
     private boolean remoteWipeOff() {
         for (String part : new String[] {"RemoteWipeReceiver", "DeviceLockReceiver", "DisableDeviceJobService"}) {
-            ComponentName c = new ComponentName("com.oculus.hlocompanion", "com.oculus.hlocompanion.deviceactions." + part);
-            try {
-                int state = getPackageManager().getComponentEnabledSetting(c);
-                if (state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED || state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER) return true;
-            } catch (IllegalArgumentException e) {
-                // This headset doesn't have it.
-            }
+            if (isOff(new ComponentName("com.oculus.hlocompanion", "com.oculus.hlocompanion.deviceactions." + part))) return true;
         }
         return false;
     }
@@ -785,21 +853,35 @@ public class MainActivity extends Activity {
         return new File(getFilesDir(), "last.txt");
     }
 
-    /** Looks around as a normal app, the way a game does. */
-    private List<String[]> find() {
+    /** Looks around as a normal app, the way a game does. Unsure gets the things Remove root leaves alone. */
+    private List<String[]> find(List<String> unsure) {
         List<String[]> found = new ArrayList<>();
         List<String> hidden = new ArrayList<>();
         unchecked.clear();
+        apps = files = settings = 0;
+        Set<String> metas = scriptList("NOMETA");
         // This also lists apps that are gone but still in Android's records.
-        for (ApplicationInfo app : getPackageManager().getInstalledApplications(PackageManager.MATCH_UNINSTALLED_PACKAGES)) {
+        for (ApplicationInfo app : getPackageManager().getInstalledApplications(PackageManager.MATCH_UNINSTALLED_PACKAGES | PackageManager.GET_META_DATA)) {
+            apps++;
             String name = null;
             for (String[] a : APPS) if (a[0].equals(app.packageName)) name = a[1];
             if (name != null) {
                 found.add(new String[] {name, app.packageName});
-            } else if ((app.flags & ApplicationInfo.FLAG_SYSTEM) == 0 && (app.packageName.toLowerCase(Locale.ROOT).matches(FORKS) || isManager(app))) {
+            } else if ((app.flags & ApplicationInfo.FLAG_SYSTEM) != 0) {
+                if (!app.enabled && metas.contains(app.packageName)) unsure.add("? A Meta app that's off. Root tools do that, but Meta or you could have too: " + app.packageName);
+            } else if (app.packageName.toLowerCase(Locale.ROOT).matches(FORKS) || isManager(app)) {
                 hidden.add(app.packageName);
                 found.add(new String[] {"Looks like a root app", app.packageName});
+            } else if (app.packageName.matches(COUNTED)) {
+                unsure.add("? Not root, but some games count it as root: " + app.packageName);
+            } else if (app.metaData != null && (app.metaData.containsKey("xposedmodule") || app.metaData.containsKey("xposedminversion"))) {
+                unsure.add("? An add-on for LSPosed. Some games look for those: " + app.packageName);
             }
+        }
+        Set<String> parts = scriptList("UPDATES");
+        parts.addAll(scriptList("HOME_PARTS"));
+        for (String part : parts) {
+            if (isOff(ComponentName.unflattenFromString(part))) unsure.add("? Part of a Meta app that's off. Root tools do that, but Meta could have too: " + part.substring(part.indexOf('/') + 1));
         }
         try {
             String version = getPackageManager().getPackageInfo("com.oculus.systemux", 0).versionName;
@@ -807,27 +889,51 @@ public class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException e) {
             // Not a Quest.
         }
-        for (String dir : SU_DIRS) {
-            for (String name : SU_FILES) {
-                if (new File(dir + name).exists()) found.add(new String[] {name + " file", dir + name});
-            }
+        Set<String> dirs = new LinkedHashSet<>(Arrays.asList(SU_DIRS));
+        // Where Android itself looks for commands.
+        String path = System.getenv("PATH");
+        if (path != null) for (String dir : path.split(":")) if (dir.startsWith("/")) dirs.add(dir.endsWith("/") ? dir : dir + "/");
+        Set<String> paths = new LinkedHashSet<>();
+        for (String dir : dirs) {
+            for (String name : SU_FILES) paths.add(dir + name);
+            for (String name : MORE_SU_FILES) paths.add(dir + name);
         }
+        Set<String> temp = new LinkedHashSet<>();
+        for (String name : TEMP_FILES) temp.add("/data/local/tmp/" + name);
+        paths.addAll(Arrays.asList(ROOT_PATHS));
+        // Apps can't list this folder, unless something opened it up.
+        String[] all = new File("/data/local/tmp").list();
+        if (all != null) for (String name : all) temp.add("/data/local/tmp/" + name);
+        paths.removeAll(temp);
+        for (String f : paths) if (there(f)) found.add(new String[] {f.substring(f.lastIndexOf('/') + 1) + " file", f});
+        for (String f : temp) if (there(f)) found.add(new String[] {"Root leftover", f});
         for (String[] a : APPS) {
             for (String dir : new String[] {"data", "obb", "media"}) {
-                File f = new File(Environment.getExternalStorageDirectory(), "Android/" + dir + "/" + a[0]);
-                if (f.exists()) found.add(new String[] {a[1] + " folder", f.getPath()});
-            }
-        }
-        for (String name : TEMP_FILES) {
-            if (new File("/data/local/tmp/" + name).exists()) {
-                found.add(new String[] {"Root leftover", "/data/local/tmp/" + name});
+                String f = new File(Environment.getExternalStorageDirectory(), "Android/" + dir + "/" + a[0]).getPath();
+                if (there(f)) found.add(new String[] {a[1] + " folder", f});
             }
         }
         if (!"user".equals(Build.TYPE)) found.add(new String[] {"Marked as a test build", "ro.build.type=" + Build.TYPE});
         if (Build.TAGS != null && Build.TAGS.contains("test-keys")) found.add(new String[] {"Signed with test keys", Build.TAGS});
+        String kernel = System.getProperty("os.version", "");
+        if (kernel.matches("(?i).*(kernelsu|sukisu|susfs|apatch|[-_.]ksu).*")) found.add(new String[] {"Changed kernel", kernel});
+        try {
+            // Apps aren't even allowed to read this while it's on.
+            if (new String(Files.readAllBytes(Paths.get("/sys/fs/selinux/enforce"))).startsWith("0")) found.add(new String[] {"Android's protection is off", "SELinux is permissive"});
+        } catch (IOException e) {
+            // On, the way it should be.
+        }
+        if (listening(27042)) found.add(new String[] {"Frida is running", "port 27042"});
+        if (listening(5555)) found.add(new String[] {"ADB is open to your Wi-Fi", "port 5555"});
         try {
             for (String l : Files.readAllLines(Paths.get("/proc/self/mountinfo"))) {
-                if (l.matches(".* (/adb/|/local/tmp/|/data/adb/).*|.*(magisk|KSU|nometa|tiramisu).*|.* /(system/)?bin/true /.*")) found.add(new String[] {"Swapped system file", l});
+                if (l.matches(".* (/adb/|/local/tmp/|/data/adb/).*|.*(magisk|KSU|nometa|tiramisu|susfs|zygisk|lsposed).*|.* /(system/)?bin/true /.*")) {
+                    found.add(new String[] {"Swapped system file", l});
+                } else if (l.matches("\\S+ \\S+ \\S+ \\S+ /(system|vendor|product|system_ext|odm)(/\\S*)? .* - (tmpfs|overlay) .*")) {
+                    unsure.add("? Something's mounted over part of the system. Root modules do that: " + l.split(" ")[4]);
+                } else if (l.matches("\\S+ \\S+ \\S+ \\S+ /(system|vendor|product|system_ext|odm|sbin|etc)(/x?s?bin)? rw\\b.*")) {
+                    found.add(new String[] {"System can be changed", l.split(" ")[4]});
+                }
             }
         } catch (IOException e) {
             unchecked.add("Couldn't check system files");
@@ -836,7 +942,7 @@ public class MainActivity extends Activity {
             // What's loaded into this app. Zygisk and LSPosed load themselves into games.
             Set<String> loaded = new TreeSet<>();
             for (String l : Files.readAllLines(Paths.get("/proc/self/maps"))) {
-                if (l.matches("(?i).*(/data/adb/|magisk|zygisk|kernelsu|sukisu|lsposed|libriru).*")) loaded.add(l.substring(l.lastIndexOf(' ') + 1));
+                if (l.matches("(?i).*(/data/adb/|/data/local/tmp/|magisk|zygisk|kernelsu|sukisu|lsposed|lsplant|libriru|(?<!e)xposed|substrate|frida).*")) loaded.add(l.substring(l.lastIndexOf(' ') + 1));
             }
             for (String l : loaded) found.add(new String[] {"Loaded into apps", l});
         } catch (IOException e) {
@@ -846,10 +952,12 @@ public class MainActivity extends Activity {
             Process p = new ProcessBuilder("getprop").redirectErrorStream(true).start();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 for (String l; (l = r.readLine()) != null; ) {
+                    settings++;
                     // Tiramisu is also what Google called Android 13, so every headset has it in this list.
                     if (l.startsWith("[ro.build.version.known_codenames]")) continue;
-                    if (l.matches("(?i).*(tiramisu|sukisu|kernelsu|magisk|zygisk|susfs|lsposed|libriru).*|\\[ro\\.debuggable\\]: \\[1\\]|\\[ro\\.secure\\]: \\[0\\]")
-                        && !l.endsWith(": []")) {
+                    if (l.matches(UNLOCKED)) {
+                        if (!unsure.contains(UNLOCKED_NOTE)) unsure.add(UNLOCKED_NOTE);
+                    } else if (l.matches(ROOT_SETTINGS) && !l.endsWith(": []")) {
                         found.add(new String[] {"System setting", l});
                     }
                 }
@@ -864,12 +972,73 @@ public class MainActivity extends Activity {
         return found;
     }
 
-    private static boolean isManager(ApplicationInfo app) {
-        if (app.sourceDir == null) return false;
-        try (ZipFile apk = new ZipFile(app.sourceDir)) {
-            for (ZipEntry e : Collections.list(apk.entries())) if (e.getName().matches(ROOT_FILES)) return true;
+    private static final String ROOT_SETTINGS = "(?i).*(tiramisu|sukisu|kernelsu|magisk|zygisk|susfs|lsposed|libriru|supersu|frida).*|\\[ro\\.debuggable\\]: \\[1\\]|\\[ro\\.secure\\]: \\[0\\]"
+        + "|\\[service\\.adb\\.root\\]: \\[1\\]|\\[persist\\.ovr\\.ota\\.enabled\\]: \\[false\\]|\\[ro\\.boot\\.veritymode\\]: \\[(disabled|logging)\\]";
+    private static final String UNLOCKED = "\\[ro\\.boot\\.(verifiedbootstate\\]: \\[orange|flash\\.locked\\]: \\[0|vbmeta\\.device_state\\]: \\[unlocked)\\]";
+    // Word for word what unroot.sh says, so it's not listed twice.
+    private static final String UNLOCKED_NOTE = "? The bootloader is unlocked. Games can ask Meta about that, and nothing here can change it.";
+
+    /** Whether something's there, even if we're not allowed to touch it or it's a link to nothing. */
+    boolean there(String path) {
+        files++;
+        try {
+            Files.readAttributes(Paths.get(path), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return true;
+        } catch (AccessDeniedException e) {
+            // It exists, unless a made-up name gets the same answer. Then the whole folder is closed and this says nothing.
+            try {
+                Files.readAttributes(Paths.get(path).resolveSibling("solongroot-made-this-up"), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            } catch (NoSuchFileException none) {
+                return true;
+            } catch (IOException closed) {
+                return false;
+            }
+            return false;
         } catch (IOException e) {
-            // Uninstalled while we were looking.
+            return false;
+        }
+    }
+
+    private static boolean listening(int port) {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress("127.0.0.1", port), 300);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** One of the lists at the top of unroot.sh. */
+    private Set<String> scriptList(String name) {
+        try {
+            Matcher m = Pattern.compile("(?m)^" + name + "=\"([^\"]*)\"").matcher(new String(scriptText()));
+            if (m.find()) return new LinkedHashSet<>(Arrays.asList(m.group(1).split("\\s+")));
+        } catch (IOException e) {
+            // It's in the app, so it can always be read.
+        }
+        return new LinkedHashSet<>();
+    }
+
+    private boolean isOff(ComponentName part) {
+        try {
+            int state = getPackageManager().getComponentEnabledSetting(part);
+            return state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED || state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER;
+        } catch (IllegalArgumentException e) {
+            return false; // This headset doesn't have it.
+        }
+    }
+
+    private static boolean isManager(ApplicationInfo app) {
+        List<String> apks = new ArrayList<>();
+        if (app.sourceDir != null) apks.add(app.sourceDir);
+        // Some apps come in pieces, with the part we want in one of the others.
+        if (app.splitSourceDirs != null) apks.addAll(Arrays.asList(app.splitSourceDirs));
+        for (String file : apks) {
+            try (ZipFile apk = new ZipFile(file)) {
+                for (ZipEntry e : Collections.list(apk.entries())) if (e.getName().matches(ROOT_FILES)) return true;
+            } catch (IOException e) {
+                // Uninstalled while we were looking.
+            }
         }
         return false;
     }
@@ -895,7 +1064,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle("Say goodbye to root?")
             .setMessage(text)
-            .setPositiveButton("Remove root", (d, w) -> run(arguments() + enable + fake))
+            .setPositiveButton("Remove root", (d, w) -> run(arguments() + enable + fake, null))
             .setNegativeButton("Cancel", null)
             .show();
     }
@@ -914,24 +1083,32 @@ public class MainActivity extends Activity {
 
     private Process script(String arguments) throws IOException {
         File script = new File(getFilesDir(), "unroot.sh");
-        try (InputStream in = getAssets().open("unroot.sh")) {
-            Files.copy(in, script.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
+        Files.write(script.toPath(), scriptText());
         Process p = new ProcessBuilder("su", "-c", "sh " + script + " " + arguments).redirectErrorStream(true).start();
         p.getOutputStream().close();
         return p;
     }
 
-    private void run(String arguments) {
+    private byte[] scriptText() throws IOException {
+        ByteArrayOutputStream text = new ByteArrayOutputStream();
+        try (InputStream in = getAssets().open("unroot.sh")) {
+            byte[] part = new byte[8192];
+            for (int n; (n = in.read(part)) > 0; ) text.write(part, 0, n);
+        }
+        return text.toByteArray();
+    }
+
+    /** With root if wireless is null, or else through the wireless debugging it's paired with. */
+    private void run(String arguments, Wireless wireless) {
         busy(true);
         clear();
         restarting = false;
-        say(GREY, "Removing…", "Takes a few minutes. Keep the headset on.", Carrot.PULL);
+        say(GREY, "Removing…", "It checks, removes, then checks again until nothing turns up. Can take 10 minutes, so keep the headset on.", Carrot.PULL);
         new Thread(() -> {
             int code = -1;
             boolean ran = false;
             try {
-                Process p = script(arguments);
+                Process p = wireless == null ? script(arguments) : wireless.script(new String(scriptText()), arguments);
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
                      FileWriter saved = new FileWriter(lastLog())) {
                     for (String l; (l = r.readLine()) != null; ) {
@@ -956,31 +1133,157 @@ public class MainActivity extends Activity {
             } catch (IOException | InterruptedException e) {
                 // No su, or it refused us. Handled below.
             }
+            if (wireless != null) wireless.switchOff();
             int result = code;
             boolean started = ran;
-            runOnUiThread(() -> finished(started, result));
+            runOnUiThread(() -> finished(started, result, arguments, wireless));
         }).start();
     }
 
-    private void finished(boolean started, int code) {
+    private void finished(boolean started, int code, String arguments, Wireless wireless) {
         busy(false);
-        if (started && code == 0) {
-            if (restarting) return; // It already says so.
+        if (restarting) {
+            // It already says so.
+        } else if (started && code == 0) {
             say(GREEN, "Done", "Restart to finish.");
             icon.done(Carrot.CARROT);
         } else if (started && code == 1) {
-            say(RED, "Some of it's stuck", "Check the red lines. You're still rooted, so run it again.");
+            say(RED, "Some of it's stuck", wireless == null ? "Check the red lines. You're still rooted, so run it again."
+                : "Check the red lines. Those need root to come off.");
         } else if (started && code == 3) {
             say(GREEN, "Nothing here", "Nothing was changed.");
         } else if (started) {
             say(RED, "Stopped halfway", "Press Remove root again.");
+        } else if (wireless != null) {
+            say(RED, "Lost it", "Nothing's been removed yet. Is Wireless debugging still on?");
+            button("Try again", () -> pairToRemove(arguments));
+        } else if (this.wireless != null && this.wireless.ready()) {
+            // Paired already, to check.
+            run(arguments, this.wireless);
         } else {
-            say(RED, "Needs root", "Nothing's been removed yet.");
-            list.removeAllViews();
-            note("1. Root again", "With Tiramisu, or whatever you used. It goes off every time you restart.");
-            note("2. Let SoLongRoot use it", "SukiSU > Superuser > SoLongRoot. If you have Magisk, press Grant when it asks.");
-            note("3. Press Remove root", "");
-            showList(0, 0);
+            needsRoot(arguments);
         }
+    }
+
+    private void needsRoot(String arguments) {
+        say(RED, "Needs root", "Nothing's been removed yet.");
+        clear();
+        if (Build.VERSION.SDK_INT >= 31) {
+            note("Don't want to root again?", "Wireless pairing gets rid of everything it can without root: root apps, Downloads, most of the temp folder and settings. What's left is in folders that games can't see.");
+            button("Use wireless pairing", () -> pairToRemove(arguments));
+            section("Or root one last time. That gets all of it");
+        }
+        note("1. Root again", "With Tiramisu, or whatever you used. It goes off every time you restart.");
+        note("2. Let SoLongRoot use it", "SukiSU > Superuser > SoLongRoot. If you have Magisk, press Grant when it asks.");
+        note("3. Press Remove root", "");
+        showList(0, 0);
+    }
+
+    private void pairToRemove(String arguments) {
+        pairing("Pair and remove root", () -> run(arguments, wireless), () -> needsRoot(arguments));
+    }
+
+    /** Where you type the code from Settings. Then it goes straight on to what you came for. */
+    private void pairing(String doIt, Runnable next, Runnable goBack) {
+        clear();
+        say(GREY, "Wireless pairing", BESIDE);
+        note("1. Open developer settings", "Turn on Wireless debugging. If you get a long list, look for it there and press its name. You need to be on Wi-Fi.");
+        button("Open developer settings", this::openDeveloperSettings);
+        note("2. Press Pair device with pairing code", "A box with 6 digits comes up. Leave it open, or the code stops working.");
+        title("3. Type the 6 digits here");
+        EditText code = number("Code", 6), port = number("Port", 5);
+        TextView status = line("", 16, 0xFFB5B0AA);
+        port.setVisibility(View.GONE);
+        if (wireless == null) wireless = new Wireless(this);
+        Wireless w = wireless;
+        w.look(() -> runOnUiThread(() -> status.setText(w.pairPort > 0 ? "Found the box. Type its code." : "Waiting for the box with the code…")));
+        View go = button(doIt, () -> { });
+        go.setOnClickListener(v -> {
+            if (code.length() < 6 && !w.paired) {
+                status.setText("The code has 6 digits.");
+                return;
+            }
+            busy(true);
+            go.setEnabled(false);
+            status.setText("Pairing…");
+            String digits = code.getText().toString();
+            int typed = port.length() == 0 ? 0 : Integer.parseInt(port.getText().toString());
+            new Thread(() -> {
+                String problem = w.pair(digits, typed);
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (problem == null) {
+                        next.run();
+                        return;
+                    }
+                    busy(false);
+                    go.setEnabled(true);
+                    status.setText(problem);
+                    port.setText("");
+                    if (w.needsPort) port.setVisibility(View.VISIBLE);
+                });
+            }).start();
+        });
+        code.setOnEditorActionListener((v, action, key) -> go.performClick());
+        back = goBack;
+        showList(0, 0);
+    }
+
+    private void openDeveloperSettings() {
+        // Android's own Settings, because Meta's doesn't have wireless debugging. This is what holding its quick settings tile does.
+        Intent settings = new Intent(TileService.ACTION_QS_TILE_PREFERENCES).setPackage("com.android.settings")
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, new ComponentName("com.android.settings", "com.android.settings.development.qstile.DevelopmentTiles$WirelessDebugging"));
+        if (settings.resolveActivity(getPackageManager()) == null) {
+            settings = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).setPackage("com.android.settings");
+        }
+        // With developer options off there's still a page for them, but all it does is close itself.
+        ComponentName page = settings.resolveActivity(getPackageManager());
+        if (page != null && page.getClassName().endsWith("DisabledActivity")) {
+            settings = new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).setPackage("com.android.settings");
+            say(RED, "Developer options are off", "Press Build number 7 times, it's at the bottom of the page that just opened. Then press Open developer settings again.");
+        } else {
+            say(GREY, "Wireless pairing", BESIDE);
+        }
+        try {
+            startActivity(settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT));
+        } catch (ActivityNotFoundException e) {
+            say(RED, "Can't open it", "Turn on developer mode in the Meta Horizon app on your phone, then try again.");
+        }
+    }
+
+    private Button button(String text, Runnable pressed) {
+        float dp = getResources().getDisplayMetrics().density;
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(18);
+        b.setTextColor(0xFF1D1C1A);
+        b.setBackgroundTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        b.setPadding((int) (24 * dp), 0, (int) (24 * dp), 0);
+        b.setOnClickListener(v -> pressed.run());
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (int) (60 * dp));
+        p.setMargins((int) (-4 * dp), (int) (12 * dp), 0, 0);
+        list.addView(b, p);
+        return b;
+    }
+
+    private EditText number(String hint, int digits) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setTextSize(28);
+        e.setTextColor(0xFFFFFFFF);
+        e.setHintTextColor(0xFFB5B0AA);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(digits)});
+        list.addView(e, new LinearLayout.LayoutParams((int) (220 * getResources().getDisplayMetrics().density), LinearLayout.LayoutParams.WRAP_CONTENT));
+        return e;
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (wireless == null) return;
+        wireless.stopLooking();
+        if (wireless.ready()) new Thread(wireless::switchOff).start();
     }
 }

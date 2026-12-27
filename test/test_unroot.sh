@@ -25,7 +25,10 @@ shim pm 'case "$*" in
   default-state*) sed -i "/^$4$/d" "$W/off" ;;
   uninstall*) [ "$2" = "$STAYS" ] || sed -i "/^$2$/d" "$W/pkgs" "$W/ghosts" ;;
 esac'
-shim settings 'case "$1" in get) cat "$W/set/$3" 2>/dev/null || echo null ;; delete) rm -f "$W/set/$3" ;; list) [ "$2" = secure ] && echo "listener=com.sukisu.nova/x" ;; esac'
+shim settings 'case "$1" in get) cat "$W/set/$3" 2>/dev/null || echo null ;; delete) rm -f "$W/set/$3" "$W/sec/$3" ;; put) [ "$2" = global ] || echo "$4" > "$W/sec/$3" ;;
+  list) [ "$2" = secure ] || exit; for f in "$W"/sec/*; do echo "${f##*/}=$(cat "$f")"; done
+    # Something that puts a file back at the end of a go, as many times as TURNSUP says.
+    n=$(cat "$W/turns" 2>/dev/null); [ "${n:-0}" -lt "${TURNSUP:-0}" ] && { echo $((n + 1)) > "$W/turns"; touch "$SLR_PREFIX/data/local/su"; } ;; esac'
 shim magisk '[ -n "$MAGISKON" ] && { [ "$1" = --path ] || echo "uid=10123"; }'
 shim ls 'case "$*" in "-Zd "*/11111111-*) echo "u:object_r:xposed_data:s0 $2" ;; "-Zd "*/22222222-*) echo "u:object_r:unlabeled:s0 $2" ;; "-Zd "*) echo "u:object_r:system_data_file:s0 $2" ;; *) exec /bin/ls "$@" ;; esac'
 shim getprop '[ -n "$1" ] && { cat "$W/prop/$1" 2>/dev/null; exit; }; for f in "$W"/prop/*; do echo "[${f##*/}]: [$(cat "$f")]"; done'
@@ -36,8 +39,13 @@ shim umount '[ -n "$BUSY" ] || sed -i "\\| ${2#"$SLR_PREFIX"} |d" "$SLR_PREFIX/p
 shim chattr 'for a in "$@"; do case "$a" in *adb_temp_keys.xml) rm -f "$W/immutable" ;; */.tms) rm -f "$W/locked" ;; esac; done'
 shim rm 'for a in "$@"; do case "$a" in *adb_temp_keys.xml) [ -e "$W/immutable" ] && exit 1 ;; */.tms) [ -e "$W/locked" ] && exit 1 ;; esac; done; exec /bin/rm "$@"'
 
+shim service 'echo "3 ${SERVICE:-activity}: [x.y.IZ]"'
+shim ps 'printf "%s\n" NAME init com.user.game sh ${PROCS-}'
+shim uname 'echo "${KERNEL:-5.10.1-android12}"'
+
 seed() {
-  /bin/rm -rf "$R" "$W/set" "$W/prop" "$W/prefs" "$W/log"
+  /bin/rm -rf "$R" "$W/set" "$W/sec" "$W/prop" "$W/prefs" "$W/log" "$W/turns"; mkdir -p "$W/sec"
+  echo "com.user.game/a:com.sukisu.nova/x:com.user.other/b" > "$W/sec/enabled_listeners"; echo com.sukisu.nova > "$W/sec/last_app"; echo "about magisk" > "$W/sec/note"
   mkdir -p "$W/set" "$W/prop" "$W/prefs" "$T/.tiramisu/fugu" "$T/.tiramisu-ux" "$ADB" "$R/proc/self" "$R/metadata/ksu" \
     "$R/metadata/vold/ksu" "$R/metadata/vold/keys" "$R/data/adb/ksu/bin" "$R/data/adb/modules/NoMeta" \
     "$R/data/adb/.tiramisu-modules-bak" "$R/data/adb/sound_overlay" "$R/data/system/package_cache/1" \
@@ -104,7 +112,7 @@ check "ADB port closed"                  '[ -z "$(cat "$W/prop/persist.adb.tcp.p
 check "both Tiramisu keys gone, PC kept" '[ "$(cat "$ADB/adb_keys")" = "QQQ+/1= me@pc" ]'
 check "immutable file gone"              '[ ! -e "$ADB/adb_temp_keys.xml" ]'
 check "unmounts before deleting"         '[ "$(grep -n "^umount" "$W/log" | tail -1 | cut -d: -f1)" -lt "$(grep -n "^rm.*sound_overlay" "$W/log" | head -1 | cut -d: -f1)" ]'
-check "ksud is deleted last"             'sed "/^sleep/q" "$W/log" | grep "^rm" | tail -1 | grep -q "/data/adb/ksud$"'
+check "ksud is deleted last"             'sed "/^sleep/q" "$W/log" | grep "^rm -rf" | tail -1 | grep -q "/data/adb/ksud$"'
 check "SukiSU goes after everything but its own files" '[ "$(grep -n "^pm uninstall com.sukisu.nova" "$W/log" | cut -d: -f1)" -gt "$(grep -n "^rm.*tombstone_00" "$W/log" | head -n 1 | cut -d: -f1)" ]'
 check "applied tweak undone"             'grep -q "controller_requirement_enabled 1" "$W/log"'
 check "unapplied tweak untouched"        '! grep -q multimodal "$W/log"'
@@ -123,13 +131,33 @@ check "locked folder gone"               '[ ! -e "$T/.tms" ]'
 check "root setting cleared, other kept" '[ -z "$(cat "$W/prop/persist.magisk.hide")" ] && [ "$(cat "$W/prop/persist.user.thing")" = 1 ]'
 check "module ran its own cleanup"       '[ -e "$W/module-cleaned" ]'
 check "old app folder gone, game kept"   '[ ! -e "$R/data/app/~~x/tir.am.isu-abc" ] && [ -e "$R/data/app/~~y/com.user.game-abc" ]'
-check "setting that names root is shown" 'echo "$out" | grep -q "Left alone, a setting.*: listener"'
+check "root app out of settings, others stay in" '[ "$(cat "$W/sec/enabled_listeners")" = "com.user.game/a:com.user.other/b" ] && [ ! -e "$W/sec/last_app" ] && echo "$out" | grep -q "Left alone, a setting.*: note=about magisk"'
 check "only root installers deleted"     '[ "$(ls "$R/data/media/0/Download")" = "$(printf "datapatch.zip\nstock_before_magisk.img\ntiramisu recipe.txt")" ]'
 check "persist backup kept"              '[ -e "$R/data/media/0/persist-backup.img" ]'
 check "restarts"                         'grep -q "^svc power reboot" "$W/log"'
 
 echo "== something comes back before the restart"; seed; export COMESBACK=1; run; unset COMESBACK
-check "last look says what"              'echo "$out" | grep -q "^! Still there: Leftover.*/data/local/su$"'
+check "gone at the last moment"          '[ $rc = 0 ] && [ ! -e "$R/data/local/su" ] && [ -z "$(ls -A "$R/data/adb")" ] && [ -z "$(ls -A "$T")" ]'
+
+echo "== something turns up again after removing"; seed; export TURNSUP=3; run
+check "goes again until it's gone"       '[ $rc = 0 ] && [ ! -e "$R/data/local/su" ] && echo "$out" | grep -q "1 more turned up, so going again" && [ "$(echo "$out" | grep -c "^Checked everything again")" = 2 ] && [ "$(grep -c "^svc power reboot" "$W/log")" = 1 ]'
+seed; export TURNSUP=99; run; unset TURNSUP
+check "gives up after three and says what" '[ "$(echo "$out" | grep -c "so going again")" = 2 ] && echo "$out" | grep -q "^! Still there: Leftover.*/data/local/su$" && [ "$(grep -c "^svc power reboot" "$W/log")" = 1 ]'
+
+echo "== deeper in, where names don't help"; seed
+mkdir -p "$R"/data/misc/{some,other} "$R/data/vendor/x" "$R/data/system_ce/0/shortcut_service/packages" "$R/data/dalvik-cache/arm64" "$R/data/data/com.user.game/files/kernelsu" "$R/data/system/lang"
+touch "$R/data/misc/some/tiramisu_state" "$R/data/misc/other/keep" "$R/data/system/lang/su" "$R/data/system_ce/0/shortcut_service/packages"/{com.sukisu.nova,com.user.game}.xml \
+  "$R/data/dalvik-cache/arm64/data@app@com.sukisu.nova-ab@base.apk@classes.dex" "$R/data/dalvik-cache/arm64/data@app@com.user.game-ab@base.apk@classes.dex" "$R/data/vendor/x/helper"
+chmod 4755 "$R/data/vendor/x/helper"; echo "loads kernelsu" > "$R/data/local/bin/loader"; echo "talks to magiskd" > "$R/data/vendor/x/tool"; chmod 755 "$R/data/vendor/x/tool"
+run check; run
+check "Android's own folders cleared of it" '[ ! -e "$R/data/misc/some/tiramisu_state" ] && [ -e "$R/data/misc/other/keep" ] && [ -e "$R/data/system/lang/su" ]'
+check "files Android named after the apps" '[ "$(ls "$R/data/system_ce/0/shortcut_service/packages" "$R/data/dalvik-cache/arm64" | grep -c sukisu)" = 0 ] && [ "$(ls "$R/data/system_ce/0/shortcut_service/packages" "$R/data/dalvik-cache/arm64" | grep -c com.user.game)" = 2 ]'
+check "su under another name, and by what's inside" '[ ! -e "$R/data/vendor/x/helper" ] && [ ! -e "$R/data/local/bin/loader" ] && [ -e "$R/data/local/xbin/mytool" ]'
+check "unsure ones pointed out, not deleted" '[ -e "$R/data/vendor/x/tool" ] && [ -e "$R/data/data/com.user.game/files/kernelsu" ] && echo "$out" | grep -q "mentions root: /data/vendor/x/tool" && echo "$out" | grep -q "Left alone.*com.user.game/files/kernelsu"'
+
+echo "== a root app changed the startup image"; seed; mkdir -p "$R/dev/block/by-name"; echo stock > "$R/dev/block/by-name/boot_b"; printf 'x\0y KernelSU z' > "$R/dev/block/by-name/boot_a"; run
+check "locked: says don't restart, touches nothing" '[ $rc = 1 ] && echo "$out" | grep -q "Don.t restart before" && ! grep -qE "^(rm|umount|setprop|svc|pm uninstall) " "$W/log"'
+echo stock > "$R/dev/block/by-name/boot_a"; run; check "stock ones are fine" '[ $rc = 0 ]'
 
 # Magisk running from memory, EventHorizon, Quest Tweaks and the Gilla menu, all at once
 seed_others() {
@@ -178,7 +206,7 @@ others; run skip-installers; check "downloads can be skipped" '[ $rc = 0 ] && [ 
 
 echo "== check only lists things"
 # Everything on the fake headset, contents included.
-state() { (cd "$W" && find r set prop prefs pkgs off ghosts comps immutable locked -type f -exec md5sum {} +; find r set prop prefs -printf '%p %y %U %T@\n') | sort; }
+state() { (cd "$W" && find r set sec prop prefs pkgs off ghosts comps immutable locked -type f -exec md5sum {} +; find r set sec prop prefs -printf '%p %y %U %T@\n') | sort; }
 seed_others; before=$(state); run check; after=$(state); unset MAGISKON
 check "other tools: changes nothing"     '[ $rc = 0 ] && [ "$before" = "$after" ]'
 check "other tools: lists them"          '[ "$(echo "$out" | cut -f 2 | grep -cxE "Magisk\\. Restart before you open a game|com\.lumi\.singularity|com\.pxas\.menu|/data/data/com\.playgilla\.gilla/files/gilla-menu|persist\.ovr\.ota\.enabled|panel_scaling|com\.oculus\.explore\.EventsActivity")" = 7 ]'
@@ -193,6 +221,17 @@ done
 check "lists nothing twice"              '[ -z "$(echo "$listed" | sort | uniq -d)" ]'
 run; left=$(echo "$listed" | cut -f 2 | grep "^/" | grep -v "adb_keys$\\|^/product\\|^/system_ext\\|shared_prefs$" | while read -r p; do [ -e "$R$p" ] && echo "$p"; done)
 check "Remove root then takes all of it" '[ $rc = 0 ] && [ "$(echo "$listed" | grep -c "	/")" -gt 40 ] && [ -z "$left" ]'
+
+echo "== what's running, and what's hiding deeper"; seed; export PROCS="magiskd zygiskd64 com.sukisu.nova" KERNEL=5.10.1-SukiSU
+mkdir -p "$R/system/bin" "$R/system/app/SuperSU" "$R/sys/module/kernelsu" "$R/data/media/0/a/b/c/d" "$R/data/media/0/Android/data/com.user.game/files"
+touch "$R/system/bin/su" "$R/system/bin/sum" "$R/data/media/0/a/b/c/d/Magisk-v29.apk" "$R/data/media/0/a/b/c/d/magisk boot backup.7z" "$R/data/media/0/Android/data/com.user.game/files/magisk.zip"
+echo stopped > "$W/prop/init.svc.zygisk_x"; echo Tiramisu > "$W/prop/ro.build.version.known_codenames"
+run check; deep=$(echo "$out" | grep -E "^(Running right now|In the kernel|On the system|Set since startup)" | sed "s/.*$(printf '\t')//" | tr "\n" " ")
+check "lists all of it, nothing extra"   '[ "$deep" = "magiskd zygiskd64 /sys/module/kernelsu 5.10.1-SukiSU init.svc.zygisk_x /system/bin/su /system/app/SuperSU " ]'
+run
+check "last look doesn't mind what a restart clears" '[ $rc = 0 ] && echo "$out" | grep -q "^Checked everything again. Nothing left.$"'
+check "download gone from a deep folder, backup and game files kept" '[ "$(ls "$R/data/media/0/a/b/c/d")" = "magisk boot backup.7z" ] && [ -e "$R/data/media/0/Android/data/com.user.game/files/magisk.zip" ] && echo "$out" | grep -q "^? Left alone.*magisk boot backup.7z"'
+unset PROCS KERNEL
 
 echo "== second run"; seed; run; run
 check "finds nothing, exits 3"           '[ $rc = 3 ]'
@@ -236,9 +275,37 @@ check "a locked headset can't have it"   '[ $rc = 0 ] && [ -z "$(ls -A "$R/data/
 echo "== a mount will not let go"; seed; export BUSY=1; run; unset BUSY
 check "exits 1 and deletes no files"     '[ $rc = 1 ] && [ -e "$R/data/adb/sound_overlay" ] && [ -e "$T/su" ]'
 
-echo "== root already lost (adb shell)"; seed; export FAKE_UID=2000; run; unset FAKE_UID
+echo "== root already lost (adb shell)"; SDCARD=$R/storage/emulated/0
+noroot() {
+  seed; mkdir -p "$SDCARD/Download" "$SDCARD/Android/data/com.topjohnwu.magisk/files" "$SDCARD/Android/data/com.user.game"
+  touch "$SDCARD/Download/Magisk v28 (1).apk" "$SDCARD/Download/mine.zip"; echo com.user.game >> "$W/off"
+}
+noroot; export FAKE_UID=2000; run enable-com.user.game
 check "clears su and apps"               '[ $rc = 0 ] && [ ! -e "$T/su" ] && [ "$(cat "$W/pkgs")" = com.user.game ]'
-check "leaves root-only files, no restart" '[ -e "$R/data/adb/ksud" ] && ! grep -q "^svc" "$W/log"'
+check "leaves root-only files"           '[ -e "$R/data/adb/ksud" ] && [ -e "$R/data/media/0/Download/magisk_log_1.log" ]'
+check "Downloads and app folders too, yours stay" '[ "$(ls "$SDCARD/Download"; ls "$SDCARD/Android/data")" = "$(printf "mine.zip\ncom.user.game")" ]'
+check "game back on, then restarts"      '! grep -qx com.user.game "$W/off" && grep -q "^svc power reboot" "$W/log" && echo "$out" | grep -q "^Checked everything again. Nothing left.$"'
+noroot; mkdir -p "$SDCARD/x"; touch "$SDCARD/x/my magisk notes.txt"; export PROCS=magiskd; run check; unset PROCS
+check "check sees the temp folder, Downloads and what's running" '[ "$(echo "$out" | cut -f 2 | grep -cxE "/data/local/tmp/mine.txt|/storage/emulated/0/Download/Magisk v28 .1..apk|magiskd|com.sukisu.nova")" = 4 ] && echo "$out" | grep -q "^? Left alone.*my magisk notes.txt" && [ -e "$T/mine.txt" ]'
+noroot; run skip-installers skip-restart
+check "Downloads and the restart can be skipped" '[ $rc = 0 ] && [ -e "$SDCARD/Download/Magisk v28 (1).apk" ] && ! grep -q "^svc" "$W/log"'
+noroot; export STAYS=tir.am.isu; run; unset STAYS
+check "one stuck app doesn't keep SukiSU" '[ $rc = 1 ] && [ "$(sort "$W/pkgs" | tr "\n" " ")" = "com.user.game tir.am.isu " ] && echo "$out" | grep -q "needs root" && ! grep -q "^svc" "$W/log"'
+
+echo "== through wireless pairing, the way Wireless.java hands it over"
+wireless() { out=$(PATH="$W/bin:$TOOLS$PATH" "$SH" -c "slr() (
+$(cat "$SCRIPT")
+)
+slr wireless $* </dev/null 2>&1"); rc=$?; }
+noroot; wireless enable-com.user.game
+check "same as adb shell"                '[ $rc = 0 ] && [ ! -e "$T/su" ] && [ "$(cat "$W/pkgs")" = com.user.game ] && [ ! -e "$SDCARD/Download/Magisk v28 (1).apk" ] && grep -q "^svc power reboot" "$W/log"'
+check "never switches off what it runs through" '! grep -q "adb_wifi_enabled" "$W/log"'
+check "checks itself again"              'echo "$out" | grep -q "^Checked everything again. Nothing left.$"'
+/bin/rm -r "$T/.tiramisu"; wireless; check "nothing left: says so, exits 3" '[ $rc = 3 ] && echo "$out" | grep -q "^Starting$"'
+unset FAKE_UID; seed; wireless skip-pairings
+check "works if ADB already has root"    '[ $rc = 0 ] && [ -z "$(ls -A "$R/data/adb")" ] && ! grep -qE "^nsenter|adb_wifi_enabled" "$W/log"'
+# The whole script is on its own command line then, so none of these can match the script itself.
+check "doesn't kill itself"              '[ "$(grep -c "pkill -9 -f" "$SCRIPT")" -gt 6 ] && ! grep -o "pkill -9 -f .[^ ]*. 2" "$SCRIPT" | cut -d" " -f4 | tr -d "\047" | while read -r p; do tr "\n" " " < "$SCRIPT" | grep -qE -e "$p" && echo "$p"; done | grep .'
 
 clean() { seed; /bin/rm -rf "$R/data/system_de/0/.nz" "$T"/* "$T"/.[!.]* "$R/data/adb"/* "$R/data/adb"/.[!.]* "$R"/data/data/*/tiramisu_* "$R"/data/{su,busybox,local/su,local/xbin/su,local/bin/magisk} "$R/cache/su" "$T/busybox" "$W/set"; echo com.user.game > "$W/pkgs"; : > "$W/ghosts"; : > "$W/comps"; }
 echo "== every option switched off"; seed; run skip-updates skip-tweaks skip-pairings skip-installers skip-profiles skip-temp skip-restart
@@ -263,7 +330,7 @@ echo "== only the update block is left"; clean; echo false > "$W/prop/persist.ov
 check "removed"                          '[ $rc = 0 ] && [ -z "$(cat "$W/prop/persist.ovr.ota.enabled")" ]'
 echo "== only remote wipe is off"; clean; echo com.oculus.hlocompanion.deviceactions.RemoteWipeReceiver > "$W/comps"; run
 check "back on"                          '[ $rc = 0 ] && [ ! -s "$W/comps" ]'
-echo "== headset without root leftovers"; clean; echo true > "$W/prop/persist.ovr.ota.enabled"; run
+echo "== headset without root leftovers"; clean; echo true > "$W/prop/persist.ovr.ota.enabled"; run; : > "$W/log"; run
 check "changes nothing, exits 3"         '[ $rc = 3 ] && grep -q com.user.game "$W/pkgs" && ! grep -qE "^(rm|umount|setprop|svc) " "$W/log"'
 
 echo "== options in the app"
