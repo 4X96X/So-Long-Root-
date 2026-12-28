@@ -2,6 +2,7 @@
 # Takes root off a Quest, whichever tool put it there, along with what it left behind. Then restarts the headset.
 # Needs root to do all of it. From a plain `adb shell`, or through wireless pairing in the app, it does what it can.
 # Arguments: check to list what it would remove and change nothing,
+# fast to omit the advisory name report and shorten the restart countdown,
 # skip-updates skip-tweaks skip-pairings skip-installers skip-profiles skip-temp skip-restart,
 # enable-<package> for each game to switch back on, plus the package names of any renamed root apps.
 # It checks first, removes, then checks again and goes again if anything turns up, three times at most.
@@ -25,9 +26,9 @@ if [ $ROOT = 1 ] && [ $WIRELESS = 0 ] && [ -z "$SLR_NS" ] && nsenter -t 1 -m tru
   exec nsenter -t 1 -m sh "$0" "$@"
 fi
 
-SKIP=" "; GAMES=; HIDDEN=; CHECK=0; ARGS=$*
+SKIP=" "; GAMES=; HIDDEN=; CHECK=0; FAST=0; ARGS=$*
 for a in "$@"; do
-  case $a in check) CHECK=1 ;; skip-*) SKIP="$SKIP$a " ;; enable-*) GAMES="$GAMES ${a#enable-}" ;; *) HIDDEN="$HIDDEN $a" ;; esac
+  case $a in fast) FAST=1 ;; check) CHECK=1 ;; skip-*) SKIP="$SKIP$a " ;; enable-*) GAMES="$GAMES ${a#enable-}" ;; *) HIDDEN="$HIDDEN $a" ;; esac
 done
 # tir.am.isu is what every release up to 20 Dec 2026 installed as. The rename came later.
 TIRAMISU="t1ramisu.app tir.am.isu com.justbytee.tiramisu"
@@ -605,10 +606,12 @@ if [ $ROOT = 0 ]; then
   uninstall $SU_APPS
   named_after_apps
 fi
-# Every folder that can be written to, all the way down. These could belong to a game, so they're only pointed out.
-set -- "$P/data" "$P/cache" "$P/metadata" "$P/persist" "$P/mnt/vendor/persist"
-[ $ROOT = 1 ] || set -- "$SD" "$P/data/local"
-named "$@" | sed 's|$|/|' | grep -vF "$SEEN" | sed 's|/$||' | head -n 40 | while read -r f; do echo "? Left alone, might be from a game: ${f#"$P"}"; done
+if [ "$FAST" = 0 ]; then
+  # Every folder that can be written to, all the way down. These could belong to a game, so they're only pointed out.
+  set -- "$P/data" "$P/cache" "$P/metadata" "$P/persist" "$P/mnt/vendor/persist"
+  [ $ROOT = 1 ] || set -- "$SD" "$P/data/local"
+  named "$@" | sed 's|$|/|' | grep -vF "$SEEN" | sed 's|/$||' | head -n 40 | while read -r f; do echo "? Left alone, might be from a game: ${f#"$P"}"; done
+fi
 for f in "$T"/* "$T"/.[!.]*; do
   [ -e "$f" ] && [ $STUCK = 0 ] && skip temp && echo "? Left alone, not from a root tool we know: ${f#"$P"}"
 done
@@ -640,8 +643,10 @@ if skip restart; then
   else echo "Done, as far as it goes without root. Restart the headset."; fi
   sync; exit 0
 fi
-echo "Done. Restarting in 8 seconds."
-sleep 8
+delay=8
+[ "$FAST" = 1 ] && delay=2
+echo "Done. Restarting in $delay seconds."
+sleep "$delay"
 # Root is still running until the restart and can write its files again, so take those out at the last moment.
 if [ $ROOT = 1 ]; then empty_adb; empty_temp; wipe_list "$(su_files)"; wipe "$T"/.tiramisu* "$T"/.tms*; fi
 sync
