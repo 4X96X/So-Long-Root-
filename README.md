@@ -10,11 +10,11 @@
 <p align="center">
   <a href="https://discord.gg/uwTDR8HmV3"><img src="images/button-discord.png" alt="Join our Discord" height="56"></a>
   &nbsp;
-  <a href="https://github.com/4X96X/So-Long-Root-/releases/download/v1.20/SoLongRoot-1.20.apk"><img src="images/button-apk.png" alt="Get the APK" height="56"></a>
+  <a href="https://github.com/4X96X/So-Long-Root-/releases/download/v1.21/SoLongRoot-1.21.apk"><img src="images/button-apk.png" alt="Get the APK" height="56"></a>
 </p>
 
 <p align="center">
-  Version 1.20 &nbsp;·&nbsp; Android 10 or newer &nbsp;·&nbsp; no ads, no accounts, nothing gets sent anywhere
+  Version 1.21 &nbsp;·&nbsp; Android 10 or newer &nbsp;·&nbsp; no ads, no accounts, nothing gets sent anywhere
 </p>
 
 <p align="center">
@@ -65,7 +65,7 @@ Most Quest root switches off when you restart. Everything it put on your headset
 
 ## How to use it
 
-To install it, [download the APK](https://github.com/4X96X/So-Long-Root-/releases/download/v1.20/SoLongRoot-1.20.apk), then drag it into SideQuest or run `adb install -r SoLongRoot-1.20.apk`. Then follow the carrot:
+To install it, [download the APK](https://github.com/4X96X/So-Long-Root-/releases/download/v1.21/SoLongRoot-1.21.apk), then drag it into SideQuest or run `adb install -r SoLongRoot-1.21.apk`. Then follow the carrot:
 
 <table>
   <tr>
@@ -133,7 +133,7 @@ It knows **61 root apps** by name. It spots renamed ones too, because it looks a
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="images/game.webp" alt="The page of one game, with switches to take things away from it."><br><b>One game</b><br>Tap a game to take things away from it, like reading files outside its own, the microphone or your room scan. You can also stop it from opening.</td>
-    <td width="50%" valign="top"><img src="images/options.webp" alt="Cleanup options in version 1.19."><br><b>Options</b><br>Fast Mode is off by default. Turn it on to skip the extra file report during removal and shorten the auto-restart countdown to two seconds. Check still runs in full.</td>
+    <td width="50%" valign="top"><img src="images/options.webp" alt="Cleanup options in version 1.19."><br><b>Options</b><br>Fast Mode is off by default. Turn it on for faster checks and removal. You’ll get a warning before either starts. Fast Mode skips the extra file report and waits two seconds before restarting.</td>
   </tr>
 </table>
 
