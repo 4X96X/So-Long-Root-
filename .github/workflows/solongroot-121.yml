@@ -1,0 +1,79 @@
+name: SoLongRoot 1.21
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/solongroot-121.yml']
+permissions:
+  contents: read
+concurrency: solongroot-121
+jobs:
+  build:
+    if: github.repository == '4X96X/So-Long-Root-' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-disabled: true
+      - name: Build and test
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0'
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify APK
+        run: |
+          set -eo pipefail
+          apk=SoLongRoot-1.21.apk
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.solongroot.app' versionCode='22' versionName='1.21'" badging.txt
+          unzip -p "$apk" assets/unroot.sh | cmp - app/src/main/assets/unroot.sh
+          unzip -p "$apk" 'classes*.dex' > "$RUNNER_TEMP/classes"
+          grep -aFq 'Fast Mode' "$RUNNER_TEMP/classes"
+          grep -aFq 'Fast mode may be unstable and may not de-root your full headset.' "$RUNNER_TEMP/classes"
+          sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoLongRoot-1.21
+          path: SoLongRoot-1.21.apk*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SoLongRoot-1.21
+      - name: Publish version 1.21
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SoLongRoot-1.21.apk.sha256
+          cat > notes.md <<'NOTES'
+          ## 🥕 SoLongRoot 1.21
+          
+          ### [Download the APK](https://github.com/4X96X/So-Long-Root-/releases/download/v1.21/SoLongRoot-1.21.apk)
+          
+          **New**
+          - Fast Mode speeds up Check and Remove root. It goes through the same folders fewer times
+          - You get a warning before either one starts. Press Cancel if you want to go back and turn Fast Mode off
+          
+          **From 1.20**
+          - Turn on Fast Mode in Options. It remembers what you picked
+          - With Fast Mode on, the headset waits 2 seconds before restarting instead of 8
+          NOTES
+          gh release create v1.21 SoLongRoot-1.21.apk SoLongRoot-1.21.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'SoLongRoot 1.21' \
+            --notes-file notes.md
