@@ -1,0 +1,65 @@
+name: SoLongRoot 1.20
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/solongroot-120.yml']
+permissions:
+  contents: read
+concurrency: solongroot-120
+jobs:
+  build:
+    if: github.repository == '4X96X/So-Long-Root-' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+          cache-disabled: true
+      - name: Build and test
+        run: |
+          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify APK
+        run: |
+          set -eo pipefail
+          apk=SoLongRoot-1.20.apk
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.solongroot.app' versionCode='21' versionName='1.20'" badging.txt
+          unzip -p "$apk" assets/unroot.sh | cmp - app/src/main/assets/unroot.sh
+          unzip -p "$apk" 'classes*.dex' > "$RUNNER_TEMP/classes"
+          grep -aFq 'Fast Mode' "$RUNNER_TEMP/classes"
+          sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoLongRoot-1.20
+          path: SoLongRoot-1.20.apk*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SoLongRoot-1.20
+      - name: Publish version 1.20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SoLongRoot-1.20.apk.sha256
+          gh release create v1.20 SoLongRoot-1.20.apk SoLongRoot-1.20.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'SoLongRoot 1.20 — Fast Mode' \
+            --notes 'Enable Fast Mode in Options to skip the extra file report during removal and shorten the automatic restart countdown from eight seconds to two. Your preference is saved. Check still runs in full.'
