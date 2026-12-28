@@ -141,7 +141,9 @@ check "restarts"                         'grep -q "^svc power reboot" "$W/log"'
 echo "== something comes back before the restart"; seed; export COMESBACK=1; run; unset COMESBACK
 check "gone at the last moment"          '[ $rc = 0 ] && [ ! -e "$R/data/local/su" ] && [ -z "$(ls -A "$R/data/adb")" ] && [ -z "$(ls -A "$T")" ]'
 
-echo "== Fast Mode"; seed; run fast
+echo "== Fast Mode"; seed; run check fast
+check "fast check only reports" '[ $rc = 0 ] && grep -qx t1ramisu.app "$W/pkgs" && [ -e "$T/mine.txt" ] && echo "$out" | grep -q "t1ramisu.app" && ! echo "$out" | grep -q "Left alone.*magisk_check.bin"'
+run fast
 check "fast verifies and waits two seconds" '[ $rc = 0 ] && grep -qx "sleep 2" "$W/log" && echo "$out" | grep -q "Checked everything again" && ! grep -qx t1ramisu.app "$W/pkgs"'
 check "fast leaves uncertain files untouched without reporting them" '[ -e "$R/data/data/com.user.game/files/magisk_check.bin" ] && ! echo "$out" | grep -q "Left alone.*magisk_check.bin"'
 seed; run fast skip-restart
