@@ -141,6 +141,14 @@ check "restarts"                         'grep -q "^svc power reboot" "$W/log"'
 echo "== something comes back before the restart"; seed; export COMESBACK=1; run; unset COMESBACK
 check "gone at the last moment"          '[ $rc = 0 ] && [ ! -e "$R/data/local/su" ] && [ -z "$(ls -A "$R/data/adb")" ] && [ -z "$(ls -A "$T")" ]'
 
+echo "== Fast Mode"; seed; run fast
+check "fast verifies and waits two seconds" '[ $rc = 0 ] && grep -qx "sleep 2" "$W/log" && echo "$out" | grep -q "Checked everything again" && ! grep -qx t1ramisu.app "$W/pkgs"'
+check "fast leaves uncertain files untouched without reporting them" '[ -e "$R/data/data/com.user.game/files/magisk_check.bin" ] && ! echo "$out" | grep -q "Left alone.*magisk_check.bin"'
+seed; run fast skip-restart
+check "manual restart stays manual" '[ $rc = 0 ] && ! grep -Eq "^(sleep |svc power reboot)" "$W/log"'
+seed; run
+check "normal countdown stays eight seconds" 'grep -qx "sleep 8" "$W/log"'
+
 echo "== something turns up again after removing"; seed; export TURNSUP=3; run
 check "goes again until it's gone"       '[ $rc = 0 ] && [ ! -e "$R/data/local/su" ] && echo "$out" | grep -q "1 more turned up, so going again" && [ "$(echo "$out" | grep -c "^Checked everything again")" = 2 ] && [ "$(grep -c "^svc power reboot" "$W/log")" = 1 ]'
 seed; export TURNSUP=99; run; unset TURNSUP
