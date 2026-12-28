@@ -419,9 +419,15 @@ public class MainActivity extends Activity {
         return prefs.getBoolean(option, true);
     }
 
+    private boolean fastMode() {
+        return prefs.getBoolean("fastMode", false);
+    }
+
     private void showOptions() {
         clear();
         say(GREY, "Options", "Root always goes, no matter what you pick here.");
+        toggle("Fast Mode", "Skip the extra file report during removal. Auto-restart waits 2 seconds. Check still runs in full.",
+            fastMode(), (v, yes) -> prefs.edit().putBoolean("fastMode", yes).apply());
         for (String[] o : OPTIONS) {
             toggle(o[1], o[2], on(o[0]), (v, yes) -> prefs.edit().putBoolean(o[0], yes).apply());
         }
@@ -1061,11 +1067,13 @@ public class MainActivity extends Activity {
             enable.append("enable-").append(game.packageName).append(' ');
         }
         if (!off.isEmpty()) text += "\n\nGames that are off get switched back on: " + String.join(", ", off) + ".";
-        text += on("restart") ? "\n\nThe headset restarts after." : "\n\nRestart it yourself after. Root isn't fully off until then.";
+        boolean fast = fastMode();
+        if (fast) text += "\n\nFast Mode skips the extra file report. Removal and verification stay the same.";
+        text += on("restart") ? (fast ? "\n\nThe headset restarts 2 seconds after cleanup." : "\n\nThe headset restarts after.") : "\n\nRestart it yourself after. Root isn't fully off until then.";
         new AlertDialog.Builder(this)
             .setTitle("Say goodbye to root?")
             .setMessage(text)
-            .setPositiveButton("Remove root", (d, w) -> run(arguments() + enable + fake, null))
+            .setPositiveButton("Remove root", (d, w) -> run((fast ? "fast " : "") + arguments() + enable + fake, null))
             .setNegativeButton("Cancel", null)
             .show();
     }
@@ -1104,7 +1112,7 @@ public class MainActivity extends Activity {
         busy(true);
         clear();
         restarting = false;
-        say(GREY, "Removing…", "It checks, removes, then checks again until nothing turns up. Can take 10 minutes, so keep the headset on.", Carrot.PULL);
+        say(GREY, "Removing…", arguments.startsWith("fast ") ? "Fast Mode is on. Checking, removing and verifying. Keep the headset on." : "It checks, removes, then checks again until nothing turns up. Can take 10 minutes, so keep the headset on.", Carrot.PULL);
         new Thread(() -> {
             int code = -1;
             boolean ran = false;
