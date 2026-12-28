@@ -275,7 +275,7 @@ public class MainActivity extends Activity {
         options = findViewById(R.id.options);
         discord = findViewById(R.id.discord);
         prefs = getPreferences(MODE_PRIVATE);
-        remove.setOnClickListener(v -> confirm());
+        remove.setOnClickListener(v -> warnFast(this::confirm));
         games.setOnClickListener(v -> checkGames());
         options.setOnClickListener(v -> showOptions());
         discord.setOnClickListener(v -> v.animate().scaleX(0.7f).scaleY(0.7f).rotation(-14).setDuration(110).setInterpolator(new DecelerateInterpolator()).withEndAction(() -> {
@@ -283,6 +283,7 @@ public class MainActivity extends Activity {
             openDiscord();
         }));
         check.setOnClickListener(v -> look());
+        if (fastMode()) say(GREY, "Ready", "Press Check to scan your headset.");
         look();
         if (prefs.getBoolean("restarted", false)) {
             // Pick up where the restart left off.
@@ -426,7 +427,7 @@ public class MainActivity extends Activity {
     private void showOptions() {
         clear();
         say(GREY, "Options", "Root always goes, no matter what you pick here.");
-        toggle("Fast Mode", "Skip the extra file report during removal. Auto-restart waits 2 seconds. Check still runs in full.",
+        toggle("Fast Mode", "Check and remove faster. Skips the extra file report and waits 2 seconds before restarting.",
             fastMode(), (v, yes) -> prefs.edit().putBoolean("fastMode", yes).apply());
         for (String[] o : OPTIONS) {
             toggle(o[1], o[2], on(o[0]), (v, yes) -> prefs.edit().putBoolean(o[0], yes).apply());
@@ -734,10 +735,32 @@ public class MainActivity extends Activity {
         return found;
     }
 
+    private void warnFast(Runnable action) {
+        if (!fastMode()) {
+            action.run();
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("warning!")
+            .setMessage("Fast mode may be unstable and may not de-root your full headset.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue", (dialog, which) -> action.run())
+            .show();
+    }
+
     private void look() {
+        if (fastMode() && back != null) {
+            busy(false);
+            clear();
+            say(GREY, "Ready", "Press Check to scan your headset.");
+        }
+        warnFast(this::startCheck);
+    }
+
+    private void startCheck() {
         busy(true);
         clear();
-        say(GREY, "Checking…", "With root on, it goes through every folder. Can take a few minutes.", Carrot.LOOK);
+        say(GREY, "Checking…", fastMode() ? "Fast Mode skips the extra file report." : "With root on, it goes through every folder. Can take a few minutes.", Carrot.LOOK);
         new Thread(() -> {
             List<String> unsure = new ArrayList<>();
             List<String[]> seen = find(unsure);
@@ -748,7 +771,7 @@ public class MainActivity extends Activity {
 
     /** Everything Remove root would take that a normal app can't see. Null if there's no root or wireless debugging to look with. */
     private List<String[]> findWithRoot(List<String[]> seen, List<String> unsure) {
-        String arguments = "check " + arguments() + renamedApps();
+        String arguments = (fastMode() ? "check fast " : "check ") + arguments() + renamedApps();
         List<String[]> hidden = null;
         throughAdb = false;
         try {
@@ -811,7 +834,7 @@ public class MainActivity extends Activity {
         } else if (!unchecked.isEmpty()) {
             say(GREY, "Not sure", "Couldn't check everything.");
         } else {
-            say(GREEN, "Clean", hidden == null ? "Games can't see any root." : throughAdb ? "Checked everything it can without root." : "Checked every folder.");
+            say(GREEN, fastMode() ? "Nothing found" : "Clean", fastMode() ? "Fast check finished. Turn off Fast Mode for the full report." : hidden == null ? "Games can't see any root." : throughAdb ? "Checked everything it can without root." : "Checked every folder.");
             if (!restarting) icon.done(Carrot.CARROT);
         }
         if (total == 0 && unchecked.isEmpty()) {
@@ -831,7 +854,7 @@ public class MainActivity extends Activity {
         for (String l : unsure) log(l);
         for (String u : unchecked) note(u, "Press Check.");
         note("What it looked at", String.format(Locale.US, "%,d apps, %,d files and %,d settings", apps, files, settings)
-            + (hidden == null ? "." : throughAdb ? ", then every folder ADB can open." : ", then every folder on the headset."));
+            + (fastMode() ? ". Fast Mode skipped the extra file report." : hidden == null ? "." : throughAdb ? ", then every folder ADB can open." : ", then every folder on the headset."));
         if (Settings.Global.getInt(getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
             || Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1) {
             note("Developer mode is on", "Not root, but some games don't like it.");
@@ -1035,6 +1058,8 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final Pattern MANAGER_ENTRY = Pattern.compile(ROOT_FILES);
+
     private static boolean isManager(ApplicationInfo app) {
         List<String> apks = new ArrayList<>();
         if (app.sourceDir != null) apks.add(app.sourceDir);
@@ -1042,7 +1067,11 @@ public class MainActivity extends Activity {
         if (app.splitSourceDirs != null) apks.addAll(Arrays.asList(app.splitSourceDirs));
         for (String file : apks) {
             try (ZipFile apk = new ZipFile(file)) {
-                for (ZipEntry e : Collections.list(apk.entries())) if (e.getName().matches(ROOT_FILES)) return true;
+                java.util.Enumeration<? extends ZipEntry> entries = apk.entries();
+                Matcher matcher = MANAGER_ENTRY.matcher("");
+                while (entries.hasMoreElements()) {
+                    if (matcher.reset(entries.nextElement().getName()).matches()) return true;
+                }
             } catch (IOException e) {
                 // Uninstalled while we were looking.
             }
