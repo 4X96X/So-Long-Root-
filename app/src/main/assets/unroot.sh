@@ -127,6 +127,7 @@ SEEN=//
 wipe() {
   for f in "$@"; do
     [ -e "$f" ] || [ -L "$f" ] || continue
+    if [ "$FAST" = 0 ] || [ "$CHECK" = 1 ]; then
     # Once a folder is listed, everything in it is too.
     d=$f
     while [ -n "$d" ]; do
@@ -139,6 +140,7 @@ $d/
     done
     if found "$(kind "$f")" "${f#"$P"}"; then SEEN="$SEEN
 $f/"; continue; fi
+    fi
     rm -rf "$f" 2>/dev/null
     # Tiramisu locks some files so that even root can't delete them.
     [ -e "$f" ] && chattr -R -i "$f" 2>/dev/null && rm -rf "$f" 2>/dev/null
@@ -580,9 +582,16 @@ if [ $ROOT = 1 ]; then
   # A program that makes you root, whatever it's called. Android never has one on /data.
   wipe_list "$(find "$P/data" "$P/cache" "$P/metadata" "$P/persist" "$P/mnt/vendor/persist" \( -path "$P/data/media" -o -path "$P/data/adb" \) -prune -o -type f -perm -4000 -user root -print 2>/dev/null)"
   # Going by the label Magisk, KernelSU or LSPosed put on it.
-  for l in magisk_file magisk_log_file ksu_file su_file xposed_data xposed_file lsposed_file zygisk_file; do
-    wipe_list "$(find "$P/data" "$P/cache" "$P/metadata" -path "$P/data/adb" -prune -o -context "*:$l:*" -print 2>/dev/null)"
-  done
+  if [ "$FAST" = 1 ]; then
+    # One traversal with the same eight label predicates.
+    wipe_list "$(find "$P/data" "$P/cache" "$P/metadata" -path "$P/data/adb" -prune -o \
+      \( -context '*:magisk_file:*' -o -context '*:magisk_log_file:*' -o -context '*:ksu_file:*' -o -context '*:su_file:*' -o \
+         -context '*:xposed_data:*' -o -context '*:xposed_file:*' -o -context '*:lsposed_file:*' -o -context '*:zygisk_file:*' \) -print 2>/dev/null)"
+  else
+    for l in magisk_file magisk_log_file ksu_file su_file xposed_data xposed_file lsposed_file zygisk_file; do
+      wipe_list "$(find "$P/data" "$P/cache" "$P/metadata" -path "$P/data/adb" -prune -o -context "*:$l:*" -print 2>/dev/null)"
+    done
+  fi
   # Next to the temp folder, going by what's inside.
   wipe_list "$(find "$P/data/local" -path "$T" -prune -o -type f -print 2>/dev/null | while read -r f; do grep -qaiE "$NAMES" "$f" 2>/dev/null && echo "$f"; done)"
   # Programs in Android's folders that mention root under some other name. Could be anything, so they're only pointed out.
