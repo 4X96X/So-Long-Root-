@@ -36,7 +36,7 @@ SU_APPS="com.sukisu.nova t1ramisu.sukisu com.sukisu.ultra com.resukisu.resukisu 
 com.topjohnwu.magisk io.github.vvb2060.magisk io.github.vvb2060.magisk.lite io.github.huskydg.magisk com.singularity.magisk com.veygax.eventhorizon.magisk
 eu.chainfire.supersu eu.chainfire.supersu.pro com.noshufou.android.su com.noshufou.android.su.elite com.koushikdutta.superuser com.thirdparty.superuser
 com.yellowes.su me.phh.superuser com.kingroot.kinguser com.kingo.root com.kingouser.com$HIDDEN"
-ROOTERS="com.lumi.singularity com.lumince.singularity com.veygax.eventhorizon com.rootbeergroup.rootbeer com.jamman.horizonx com.raspsu.app
+ROOTERS="com.lumi.singularity com.lumince.singularity com.veygax.eventhorizon com.rootbeergroup.rootbeer com.buffter.quest3sroot com.jamman.horizonx com.raspsu.app
 com.blobraccoon.universallib.launcher app.metasu.demo com.pxas.menu dev.vrfrida com.smedialink.oneclickroot com.zhiqupk.root.global com.alephzain.framaroot
 org.lsposed.manager org.matrix.vector.manager de.robv.android.xposed.installer org.meowcat.edxposed.manager com.solohsu.android.edxp.manager
 com.tsng.hidemyapplist org.frknkrc44.hma_oss com.formyhm.hideroot com.formyhm.hiderootPremium com.amphoras.hidemyroot com.amphoras.hidemyrootadfree
@@ -44,7 +44,7 @@ com.devadvance.rootcloak com.devadvance.rootcloakplus com.saurik.substrate com.z
 MANAGERS="$SU_APPS $ROOTERS"
 # Tiramisu's startup sound, new and old. Only there while it's mounted, so it can't be uninstalled, but it can leave folders.
 SOUND="tir.am.soundoverlay com.singularity.controlleroverlay"
-NAMES='tiramisu|t1rami|tir\.am\.|sukisu|kernelsu|ksunext|magisk|zygisk|susfs|lsposed|lumi(nce)?\.singularity|veygax|rootbeergroup|jamman\.horizonx|pxas|vrfrida'
+NAMES='tiramisu|t1rami|tir\.am\.|sukisu|kernelsu|ksunext|magisk|zygisk|susfs|lsposed|lumi(nce)?\.singularity|veygax|rootbeer|buffter|jamman\.horizonx|pxas|vrfrida'
 NOMETA="com.oculus.updater com.oculus.nux.ota com.oculus.ovrmonitormetricsservice
 com.oculus.devicecheckinservice com.oculus.bugreportuploader com.oculus.bugreportservice
 com.meta.federatedcomputing.oculus com.oculus.q4b.mdm com.oculus.q4bservice
@@ -89,6 +89,7 @@ name_of() {
     com.lumi.singularity|com.lumince.singularity) echo Singularity ;;
     com.veygax.eventhorizon) echo EventHorizon ;;
     com.rootbeergroup.rootbeer) echo Rootbeer ;;
+    com.buffter.quest3sroot) echo BUFFTER ;;
     com.jamman.horizonx) echo HorizonX ;;
     com.pxas.menu) echo "pxas mod menu" ;;
     dev.vrfrida) echo vrfrida ;;
@@ -255,7 +256,7 @@ LIVE="Root is on|Running right now|In the kernel|Set since startup|On the system
 live() {
   # The shell running this has the whole script on its command line, so go by the short names.
   # shellcheck disable=SC2009
-  for n in $(ps -A -o NAME 2>/dev/null | grep -iE "$NAMES|frida|supersu|daemonsu|^(ksud|apd|lspd)$" | sort -u); do
+  for n in $(ps -A -o NAME 2>/dev/null | grep -iE "$NAMES|frida|supersu|daemonsu|^(ksud|apd|lspd|rb_su|rb_daemon)$" | sort -u); do
     known "$n" || found "Running right now" "$n"
   done
   for f in "$P"/sys/module/kernelsu "$P"/sys/module/sukisu "$P"/sys/module/ksu "$P"/sys/kernel/ksu "$P"/sys/module/susfs; do [ -e "$f" ] && found "In the kernel" "${f#"$P"}"; done

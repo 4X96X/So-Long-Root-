@@ -10,11 +10,11 @@
 <p align="center">
   <a href="https://discord.gg/uwTDR8HmV3"><img src="images/button-discord.png" alt="Join our Discord" height="56"></a>
   &nbsp;
-  <a href="SoLongRoot-1.18.apk?raw=true"><img src="images/button-apk.png" alt="Get the APK" height="56"></a>
+  <a href="SoLongRoot-1.19.apk?raw=true"><img src="images/button-apk.png" alt="Get the APK" height="56"></a>
 </p>
 
 <p align="center">
-  Version 1.18 &nbsp;·&nbsp; Android 10 or newer &nbsp;·&nbsp; under 150 KB &nbsp;·&nbsp; no ads, no accounts, nothing gets sent anywhere
+  Version 1.19 &nbsp;·&nbsp; Android 10 or newer &nbsp;·&nbsp; under 150 KB &nbsp;·&nbsp; no ads, no accounts, nothing gets sent anywhere
 </p>
 
 <p align="center">
@@ -65,7 +65,7 @@ Most Quest root switches off when you restart. Everything it put on your headset
 
 ## How to use it
 
-To install it, [download the APK](SoLongRoot-1.18.apk?raw=true), then drag it into SideQuest or run `adb install -r SoLongRoot-1.18.apk`. Then follow the carrot:
+To install it, [download the APK](SoLongRoot-1.19.apk?raw=true), then drag it into SideQuest or run `adb install -r SoLongRoot-1.19.apk`. Then follow the carrot:
 
 <table>
   <tr>
@@ -111,11 +111,11 @@ You need to be on Wi-Fi. If Settings shows your About page, press **Build number
 
 It checks everything, removes what it found, then checks everything again. If something turns up, it goes again, up to three times.
 
-It knows **60 root apps** by name. It spots renamed ones too, because it looks at what's inside. With root it also finds a renamed `su`, by its permissions.
+It knows **61 root apps** by name. It spots renamed ones too, because it looks at what's inside. With root it also finds a renamed `su`, by its permissions.
 
 | Kind | Which ones |
 | --- | --- |
-| **Quest root tools** | Tiramisu, Singularity, EventHorizon, Rootbeer (Lantern), HorizonX, RaspSU, MetaSU, Universal LIB, vrfrida |
+| **Quest root tools** | Tiramisu, Singularity, EventHorizon, BUFFTER, Rootbeer (Lantern), HorizonX, RaspSU, MetaSU, Universal LIB, vrfrida |
 | **Apps that hand out root** | SukiSU, KernelSU, Magisk, APatch, SuperSU, and old ones like KingRoot. These go last, so root keeps working until everything else is gone. |
 | **What they plug in** | LSPosed, Xposed, modules, Frida, and apps that hide root |
 | **What they changed** | Meta updates, open ADB ports, Tiramisu's own ADB access, home screen tweaks, and Meta's remote lock and wipe for lost headsets |

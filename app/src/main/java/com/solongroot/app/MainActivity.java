@@ -124,6 +124,7 @@ public class MainActivity extends Activity {
         {"com.veygax.eventhorizon", "EventHorizon"},
         {"com.veygax.eventhorizon.magisk", "Magisk (EventHorizon's copy)"},
         {"com.rootbeergroup.rootbeer", "Rootbeer (Lantern)"},
+        {"com.buffter.quest3sroot", "BUFFTER"},
         {"com.jamman.horizonx", "HorizonX"},
         {"com.raspsu.app", "RaspSU"},
         {"com.blobraccoon.universallib.launcher", "Universal LIB"},

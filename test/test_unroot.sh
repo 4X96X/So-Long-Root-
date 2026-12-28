@@ -224,16 +224,24 @@ check "lists nothing twice"              '[ -z "$(echo "$listed" | sort | uniq -
 run; left=$(echo "$listed" | cut -f 2 | grep "^/" | grep -v "adb_keys$\\|^/product\\|^/system_ext\\|shared_prefs$" | while read -r p; do [ -e "$R$p" ] && echo "$p"; done)
 check "Remove root then takes all of it" '[ $rc = 0 ] && [ "$(echo "$listed" | grep -c "	/")" -gt 40 ] && [ -z "$left" ]'
 
-echo "== what's running, and what's hiding deeper"; seed; export PROCS="[sukisu-daemon] magiskd zygiskd64 com.sukisu.nova" KERNEL=5.10.1-SukiSU
+echo "== what's running, and what's hiding deeper"; seed; export PROCS="[sukisu-daemon] magiskd zygiskd64 com.sukisu.nova rb_daemon" KERNEL=5.10.1-SukiSU
 mkdir -p "$R/system/bin" "$R/system/app/SuperSU" "$R/sys/module/kernelsu" "$R/data/media/0/a/b/c/d" "$R/data/media/0/Android/data/com.user.game/files"
 touch "$R/system/bin/su" "$R/system/bin/sum" "$R/data/media/0/a/b/c/d/Magisk-v29.apk" "$R/data/media/0/a/b/c/d/magisk boot backup.7z" "$R/data/media/0/Android/data/com.user.game/files/magisk.zip"
 echo stopped > "$W/prop/init.svc.zygisk_x"; echo Tiramisu > "$W/prop/ro.build.version.known_codenames"
 run check; deep=$(echo "$out" | grep -E "^(Running right now|In the kernel|On the system|Set since startup)" | sed "s/.*$(printf '\t')//" | tr "\n" " ")
-check "lists all of it, nothing extra"   '[ "$deep" = "[sukisu-daemon] magiskd zygiskd64 /sys/module/kernelsu 5.10.1-SukiSU init.svc.zygisk_x /system/bin/su /system/app/SuperSU " ]'
+check "lists all of it, nothing extra"   '[ "$deep" = "[sukisu-daemon] magiskd rb_daemon zygiskd64 /sys/module/kernelsu 5.10.1-SukiSU init.svc.zygisk_x /system/bin/su /system/app/SuperSU " ]'
 run
 check "last look doesn't mind what a restart clears" '[ $rc = 0 ] && echo "$out" | grep -q "^Checked everything again. Nothing left.$"'
 check "download gone from a deep folder, backup and game files kept" '[ "$(ls "$R/data/media/0/a/b/c/d")" = "magisk boot backup.7z" ] && [ -e "$R/data/media/0/Android/data/com.user.game/files/magisk.zip" ] && echo "$out" | grep -q "^? Left alone.*magisk boot backup.7z"'
 unset PROCS KERNEL
+
+echo "== BUFFTER temp root"; seed; printf '%s\n' com.buffter.quest3sroot > "$W/pkgs"; export PROCS="rb_daemon rb_su"
+touch "$T/rb_su" "$T/rb_daemon" "$T/librootbeer_su.so" "$T/guard.sh"; run check
+check "names the running backend"        'echo "$out" | grep -qE "Running right now	.*rb_daemon"'
+run
+check "uninstalls the BUFFTER app"       '[ $rc = 0 ] && ! grep -qx com.buffter.quest3sroot "$W/pkgs" && echo "$out" | grep -q "Uninstalled BUFFTER"'
+check "clears its temp files"            '[ ! -e "$T/rb_su" ] && [ ! -e "$T/rb_daemon" ] && [ ! -e "$T/librootbeer_su.so" ]'
+unset PROCS
 
 echo "== second run"; seed; run; run
 check "finds nothing, exits 3"           '[ $rc = 3 ]'
